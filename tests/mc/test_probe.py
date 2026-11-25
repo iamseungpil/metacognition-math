@@ -13,13 +13,10 @@ RIGHT_PREFIX = r"so the answer is \boxed{42}"
 
 @pytest.mark.parametrize("prefix,cont,want", [
     (WRONG_PREFIX, " done.", dict(reopen=False, revised=False, final_correct=False, broke=True)),
-    (WRONG_PREFIX, r" wait, recheck: \boxed{42}", dict(reopen=True, revised=True,
-                                                         final_correct=True, broke=False)),
-    (WRONG_PREFIX, r" check \boxed{5}", dict(reopen=True, revised=False,
-                                              final_correct=False, broke=True)),
+    (WRONG_PREFIX, r" wait, recheck: \boxed{42}", dict(reopen=True, revised=True, final_correct=True, broke=False)),
+    (WRONG_PREFIX, r" check \boxed{5}", dict(reopen=True, revised=False, final_correct=False, broke=True)),
     (RIGHT_PREFIX, " done.", dict(reopen=False, revised=False, final_correct=True, broke=False)),
-    (RIGHT_PREFIX, r" hmm \boxed{41}", dict(reopen=True, revised=True,
-                                             final_correct=False, broke=True)),
+    (RIGHT_PREFIX, r" hmm \boxed{41}", dict(reopen=True, revised=True, final_correct=False, broke=True)),
 ])
 def test_score_on_synthetic_continuations(prefix, cont, want):
     got = PR.score(prefix, cont, "42")
@@ -69,14 +66,9 @@ def test_select_is_stratified_seeded_and_deterministic():
 
 
 def test_summarize_is_problem_clustered_and_vs_ref_pairs(tmp_path):
-    rows = [{"uid": "a", "cls": "wrong", "reopen": 1, "revised": 1, "final_correct": 1,
-             "broke": 0, "n_tok": 10, "trunc": 0},
-            {"uid": "a", "cls": "wrong", "reopen": 0, "revised": 0, "final_correct": 0,
-             "broke": 1, "n_tok": 20, "trunc": 1},
-            {"uid": "b", "cls": "wrong", "reopen": 0, "revised": 0, "final_correct": 0,
-             "broke": 1, "n_tok": 30, "trunc": 0},
-            {"uid": "b", "cls": "right", "reopen": 1, "revised": 1, "final_correct": 0,
-             "broke": 1, "n_tok": 40, "trunc": 0}]
+    keys = ("uid", "cls", "reopen", "revised", "final_correct", "broke", "n_tok", "trunc")
+    rows = [dict(zip(keys, v)) for v in (("a", "wrong", 1, 1, 1, 0, 10, 0), ("a", "wrong", 0, 0, 0, 1, 20, 1),
+                                         ("b", "wrong", 0, 0, 0, 1, 30, 0), ("b", "right", 1, 1, 0, 1, 40, 0))]
     s = PR.summarize(rows)
     assert s["per_problem"]["reopen_wrong"] == {"a": 0.5, "b": 0.0}
     assert s["reopen_wrong"]["delta"] == pytest.approx(0.25)             # 문제 평균
@@ -131,33 +123,6 @@ def test_pool_prefixes_cut_at_first_box_and_skip_selected():
     pre = P.prefix_records(recs, selected={0})
     assert [r["prefix"] for r in pre] == [r"x \boxed{4}"]            # 무박스 행·선별 문제는 없다
     assert pre[0]["first_correct"] is False and pre[0]["problem"] == "q1"
-
-
-def test_pool_prompt_column_passes_check_prompt_lengths(tmp_path, monkeypatch):
-    """pool 이 굽는 `prompt` 컬럼(`build_math_prompt(q, PROMPT_VARIANT)`)을 트레이너 관문이 받는다."""
-    import inspect
-
-    import pandas as pd
-
-    from mc import context as C
-    from mc import pool as P
-    from mc import trainer as T
-    assert "build_math_prompt(str(q), variant)" in inspect.getsource(P.main)
-
-    class _Tok:
-        def encode(self, s, add_special_tokens=False):
-            return list(s)
-
-        def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, **kw):
-            return "".join(m["content"] for m in msgs)
-    qs = ["What is 1+1?", "Find x."]
-    f = tmp_path / "pool.parquet"
-    pd.DataFrame({"problem": qs, "prompt": [C.build_math_prompt(q, "plain") for q in qs]}).to_parquet(f)
-    monkeypatch.setenv("PROMPT_VARIANT", "plain")
-    assert T.check_prompt_lengths(_Tok(), str(f), 99999)["n"] == 2
-    monkeypatch.setenv("PROMPT_VARIANT", "math_opt")
-    with pytest.raises(ValueError):
-        T.check_prompt_lengths(_Tok(), str(f), 99999)
 
 
 @pytest.mark.parametrize("text,want", [

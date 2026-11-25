@@ -1,0 +1,139 @@
+# u_checks_0925 — 실행 스크립트 (11-21 정리)
+
+- 이 폴더에는 지금 쓰는 파일만 있습니다. 실행 중, 보류 큐 작업, 논문 그림 스크립트가 부르는 파일과 그 파일들이 부르는 파일입니다.
+- 나머지 242개는 archive/old_1121/ 로 옮겼습니다(이름 그대로). 원장(docs/RESULTS_cd9.md)이 가리키는 옛 파일은 그곳에서 찾습니다. 그 전 정리분은 archive/ 에 있습니다.
+- 하위 폴더(*_work, *_out 등)는 옛 작업 디렉터리입니다. 건드리지 않았습니다.
+- 새 스크립트는 다음 번호(a225~)로 만들고, 아래 표에 한 줄 추가합니다.
+
+## 지금 실행 중 (11-21) (9)
+- a156_ledger.py
+- a171_selwatch.sh
+- a209_decay.sh — RLBT 학습 런처(주 방법, U)
+- a220_eval_wait.sh — 평가 대기(체크포인트 → 평가 제출)
+- a220b_eval_wait.sh — 평가 대기(시드·스텝 지정)
+- a222_online.sh — 온폴리시 RLBT 런처
+- a224_chain.sh — R2 자동 진행(생성→걸러내기→데이터→시험→학습→평가)
+- a224_prep.sh — R2 첫 시도 생성
+- a224_round.sh — 라운드 학습 런처(T, R2) = a209 + 시작 모델 교체
+
+## 보류 큐 작업(queue/held*)이 부름 (30)
+- a117_full_eval.sh — 시험 5세트 평가
+- a120_ext_eval.sh
+- a132.log
+- a132_pmi_map.py
+- a133.log
+- a133_inject_wrong.py
+- a134_pair_shared.sh
+- a135_shade_rows.py
+- a139_gemma_train.sh
+- a140_q17_train.sh
+- a141_pair_q17.sh
+- a150_gen.py
+- a152_prep.sh
+- a153_eval.sh
+- a153_pair.sh
+- a153_screen.sh
+- a154_eval2026.sh
+- a157_sel_eval.sh — 검증셋(hdev) 평가
+- a170_pair.sh
+- a171_pair.sh
+- a171_train.sh
+- a174_topk.py
+- a203_ablate.sh
+- a213_ablate_ent.sh
+- a221_r2_train.sh
+- a78i_tdecay_exact.sh
+- a78p_tdecay_long.sh
+- a78r_tdecay_long.sh
+- a78v_ablate.sh
+- a79_gen.py
+
+## 논문 그림·부록 스크립트가 부름 (59)
+- a104_summary.json
+- a107_route_data.py
+- a109_long_data.py
+- a117_hedge_data.py
+- a117c_full_eval.sh
+- a121_revision_why.py
+- a125_behavior_pack.py
+- a130_build_data.py
+- a130_reward.py
+- a131_flops.py
+- a134_pair_shared_data.py
+- a136_budget_force.py
+- a136_budget_force.sh
+- a139_behaviour.py
+- a139_tables.py
+- a140_base_eval.sh
+- a141_base_eval.sh
+- a146_lencontrol.py
+- a146b_forced_line.py
+- a150_build.py
+- a150_clean_dapo.py
+- a150_pool.py
+- a152_data.py — 첫 시도 풀 빌더(다른 모델·라운드 공용)
+- a153_data.py
+- a153_prep.sh
+- a172_gandhi.py
+- a176_pub_train.sh
+- a177_inject.py
+- a178_attn.py
+- a180_ctrl0_row.py
+- a180_diversity.py
+- a180_escape_ci.py
+- a180_example.py
+- a180_flops.py
+- a184_ctrl0ent.sh
+- a184_run_ent.sh
+- a185_fork.py
+- a186_attn.py
+- a188_testtok.py
+- a189_preH.py
+- a193_semdiv.py
+- a197_budget_regrade.py
+- a197_flops_exact.py
+- a198_passk_summary_grader.py
+- a198b_decline_fill.py
+- a198c_passk_add.py
+- a202_data2820.py
+- a53_hard_dev.py
+- a56_hard_class.py
+- a75_model2.py
+- a77_dapo.py
+- a77_dapo.sh
+- a78q2_hedgeC_long.sh
+- a78w_ablate.sh
+- a79_gen_multi.py
+- a79_rlrt_eval.sh
+- a84_sft_data.py
+- a84_sft_train.py
+- data_topk_aime24_4.json
+
+## 위 파일들이 부르는 의존 파일 (21)
+- a130_pub_train.sh
+- a130_watch.sh
+- a130_watch2.sh
+- a141_eval_q8.sh
+- a141_pair_data.py
+- a141_pub_train.sh
+- a141_q8_train.sh
+- a141_watch_pub.sh
+- a153_pub_train.sh
+- a153_train.sh
+- a153_watch_pub.sh
+- a156_chain.sh
+- a156_q8t.py
+- a170_submit_pair.sh
+- a170_train8b.sh
+- a224_data.py — R2 데이터 빌드(a152 규칙)
+- a224_screen.sh — R2 걸러내기 이어쓰기
+- a56_hard_class.sh
+- a78i_watch.sh
+- a78m_tdecay_var.sh
+- data_shade_fig10.json
+
+## 1.7B·8B 준비 파이프라인 (11-21 보관 폴더에서 되돌림 — 4B 방법 확정 뒤 실행)
+- a211_q17_20k.sh — Qwen3-1.7B 생각 모드(MN=q17k): 데이터(완료) → 가중치(완료) → RLBT·대조·GRPO/RLRT/RLSD/SDPO 학습 → 평가. 멱등, 다시 실행하면 끝난 단계는 건너뜀. CTX_POLICY 필수.
+- a212_q8_20k.sh — Qwen3-8B 생각 모드(MN=q8k): 첫 시도 풀 완료, 자르기·걸러내기부터 이어서. RL 은 GPU 2장 쌍(a171_submit_pair.sh).
+- a211_train20k.sh, a211_weighted.py, a176_* (데이터·학습·평가 원본), a171_* (2-GPU 쌍), a207_pub_weighted.py — 위 두 체인의 의존 파일.
+- 주의: 이 체인들의 RLBT 설정은 옛 방법 기준. 4B 최종 방법이 정해지면 RLBT 손잡이(K, 감쇠, 라운드)를 맞춘 뒤 실행.

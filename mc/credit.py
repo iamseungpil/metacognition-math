@@ -70,8 +70,7 @@ def majority_label(answers: Sequence[str], self_idx: int | None = None) -> str |
     """
     from mc.grade import answers_equivalent  # noqa: PLC0415
     rest = [a for i, a in enumerate(answers) if self_idx is None or i != self_idx]
-    xs = [str(a or "").strip() for a in rest]
-    xs = [a for a in xs if a]
+    xs = [x for a in rest if (x := str(a or "").strip())]
     if len(xs) < 2:
         return None
     clusters: list[list[str]] = []
@@ -82,8 +81,7 @@ def majority_label(answers: Sequence[str], self_idx: int | None = None) -> str |
                 break
         else:
             clusters.append([a])
-    top = max(len(c) for c in clusters)
-    best = [c for c in clusters if len(c) == top]
+    best = [c for c in clusters if len(c) == max(map(len, clusters))]
     return best[0][0] if len(best) == 1 else None
 
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 r"""생성 공용 — 문제 적재(`load_problems`)·단일 패스 12k 평가(`single_pass`/`run_eval`, mc/eval.py 가 부른다)·
-vLLM 엔진(`build_engine`)·FSDP 병합(`merged_model`). 2턴(H1 알림 셀) 생성 경로는 0924 에 뺐다(수정 8 에서 강등,
-`_gen` 이 사라진 뒤로 돌 수 없던 죽은 경로 — 백업 /hdd_data/seungpil/tmp/mc_backup_0924_v1p2/rollout.py).
+vLLM 엔진(`build_engine`)·FSDP 병합(`merged_model`).
 """
 from __future__ import annotations
 
@@ -22,12 +21,9 @@ def load_problems(dataset: str, limit: int = 0) -> list[dict]:
     있다) · 맨 HF id(기존 규약, split 고정 "test"). math_rollout.py 와 같은 규약."""
     if dataset.startswith("parquet:"):
         import pandas as pd  # noqa: PLC0415
-        parts = dataset.split(":", 2)
-        df = pd.read_parquet(parts[1])
-        lvl = parts[2] if len(parts) > 2 else None
-        rows = [{"problem": r["problem"], "gold": str(r["gold"])}
-                for _, r in df.iterrows()
-                if not lvl or (r["extra_info"] or {}).get("level") == lvl]
+        _, path, *lv = dataset.split(":", 2)
+        rows = [{"problem": r["problem"], "gold": str(r["gold"])} for _, r in pd.read_parquet(path).iterrows()
+                if not any(lv) or (r["extra_info"] or {}).get("level") == lv[0]]
     elif dataset.startswith("hf:"):
         from datasets import load_dataset  # noqa: PLC0415
         _, hf_id, split = dataset.split(":", 2)
@@ -72,8 +68,7 @@ def build_engine(model_path: str, *, max_tokens: int, gpu_util: float = 0.8, see
     gpu_util = float(os.environ.get("MC_GPU_UTIL") or gpu_util)   # 원격 40GB 카드용 덮어쓰기(기본 없음 = 인자 그대로)
     extra = {"max_num_seqs": int(os.environ["MC_MAX_NUM_SEQS"])} if os.environ.get("MC_MAX_NUM_SEQS") else {}
     # MC_EAGER=0 → CUDA 그래프(작은 배치 해독 ~3배, 수정 41). 기본 1 = 옛 평가와 같은 엔진 — 짝비교는 같은 값끼리만.
-    llm = LLM(model=model_path, dtype="bfloat16", seed=seed,
-              gpu_memory_utilization=gpu_util,
+    llm = LLM(model=model_path, dtype="bfloat16", seed=seed, gpu_memory_utilization=gpu_util,
               max_model_len=max_tokens + 2048, enforce_eager=os.environ.get("MC_EAGER", "1") != "0", **extra)
     return llm, llm.get_tokenizer()
 
@@ -94,5 +89,3 @@ def merged_model(path: str) -> str:
     if not (out / "config.json").is_file() or not list(out.glob("*safetensors*")):
         raise RuntimeError(f"[MC] 병합 산출물이 비었다: {out}")
     return str(out)
-
-

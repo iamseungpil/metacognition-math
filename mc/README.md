@@ -22,7 +22,14 @@
    - `PFX_DISTILL=β`(수정 51, `pfx_distill`) — 틀린 첫 답 행의 이어쓰기 말 [16, 마지막 박스·반복 시작)에 가산 크레딧
      말당 β·clip(log π_ref(y|문제 + `context.FACT_TMPL`(X)) − log π_old(y|문제 + 앞부분), ±2)(수정 52) — 자기 풀이를 못 본
      얼린 자기 자신으로부터의 문맥 증류(정박 해소). 계보 `_ds<β>`, 계기 ds_rows·ds_neg_frac·ds_d_mean·ds_share.
+   - `PFX_RLSD=1`(a223, 기본 꺼짐; `PFX_TEACHER_CTX`·`PFX_OPSD_K>0` 필요) — RLBT 의 RLSD 판: 상위 K KL 대신 드라이버가 같은 눈 가린 선생님의 표집 말 log p(`rlsd_lp`)와
+     창 λ(`rlsd_mask`, λ = .5 × 선형 감쇠 `PFX_OPSD_DECAY`)를 싣고, 액터가 마이크로배치마다 현재 log p 로 Â = A·((1−λ)+λ·clip(exp(sign(A)·(lp_T − sg lp)), .8, 1.2))
+     (`ref_worker.rlsd_adv`, 공개 core_algos 식). 계보 `_rlsd`, 줄 `[MC][RLSD]`(잘린 가중 평균·최소·최대·잘린 몫).
+   - 11-19 삭제: `PFX_TEACHER=policy`(수정 74) · `PFX_FORK`(전부) · `PFX_DISTILL` 단독 가산 증류(`pfx_distill`, 수정 51)·`PFX_DISTILL_SHUF` — 지운 손잡이(PFX_DISTILL>0 은 이제 PFX_OPSD_K 와만).
    - 삭제(실패): R2 `PFX_CHECK_*`(27d) · `PFX_FORK=anchor`(28g) · `PFX_TRUNC=zero`(28f)·`loop`(42) · `PFX_STOP`(34, H4c)·`PFX_TAIL0`(37) — 지운 손잡이는 즉사.
+   - `PFX_ONLINE=1`(a222, 기본 꺼짐) — 매 스텝 **현재 정책**이 표집된 행의 첫 시도를 새로 쓴다(`trainer.online_first_attempts`: 평문 프롬프트·온도 1·상한
+     `PFX_ONLINE_MAX`=16384, `pool.online_prefix` 로 첫 박스 토큰 끝에서 자름(약속 무게·글자 거부 없음)·gold 채점; 없으면 한 번 다시, 그래도 없으면 저장 앞부분).
+     1단계 말은 학습 밖. 로그 `[MC][ONLINE]` 과 `[MC][PFX] … online= first_acc= online_fallback=`.
 5. 중단: `pfx_guard`(맞은 첫 답 파괴율 최근 3스텝 > max(.05, 2×기준선)) → rc 75.
 
 ## 파일

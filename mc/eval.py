@@ -4,8 +4,7 @@ r"""요약·평가 — 단일 패스 짝비교. mc/ 의 **모든** 지표가 여
 `--protocol single` 한 패스(`--max_tokens`, 기본 12,288) · `--regrade_only` 생성 없이 재채점.
 지표(구 `scripts/local/math_revision_eval.py` 와 같은 자): revised = 박스 2개 이상 ∧ 첫 답과
 마지막 답이 loose 동치 아님 · precision = w→r/revised · net_pp = 100·(w→r − r→w)/행 ·
-`--ref` = 문제 짝 부트스트랩 CI(2,000회). 2턴(NOTICE) 요약·부분집합 표는 수정 41 에서 삭제
-(생성 경로는 0924 에 이미 없음; 백업 /hdd_data/seungpil/tmp/eval.py.pre41).
+`--ref` = 문제 짝 부트스트랩 CI(2,000회).
 """
 from __future__ import annotations
 

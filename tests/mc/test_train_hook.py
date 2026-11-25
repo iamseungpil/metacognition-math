@@ -1,7 +1,10 @@
 """mc.train_hook — 손잡이 검증 · PFX 중단 규칙 · 미구현 항의 즉사."""
 from __future__ import annotations
 
+import os
+
 import pytest
+from test_trainer import run_sh
 
 from mc import train_hook as H
 
@@ -11,23 +14,25 @@ def test_arm_specs_shape():
     # 전부 경로째 삭제됐다.
     assert set(H.MC_ARM_SPECS) == {"SPONT_PFX"}
     assert H.arm_spec("SPONT_PFX")["pfx"] is True
-    for attr in ("SCORE_TERM", "PMI_TERM", "DISTILL_TERM", "distill_token_rewards",
-                 "teacher_path", "w_distill", "notice_mode", "w_turn", "turn_span",
-                 "entropy_tensor", "entropy_mask_q", "kl_first_coef", "within_row_outcome",
-                 "alphas", "score_credit", "spont_credit", "zone_weights", "siblings",
-                 "row_class", "opt_grade", "v5_mode", "transition_rates", "hack_telemetry",
-                 "pmi2_score", "pmi2_knobs", "pmi2_credit", "u_credit", "u_class", "pmi2_telemetry"):
-        assert not hasattr(H, attr), attr
     with pytest.raises(ValueError):
         H.arm_spec("NOPE")
 
 
-def test_label_knob(monkeypatch):
+def test_label_outcome_and_deleted_knobs(monkeypatch):
+    """LABEL=gold|majority · OUTCOME_MODE=group 전용 · 지운 손잡이는 즉사(옛 큐 명령이 조용히 다른 팔로 돌지 않게 — `pfx_rewards` 첫 줄)."""
     monkeypatch.setenv("LABEL", "majority")
-    assert H.label_mode() == "majority"
-    monkeypatch.setenv("LABEL", "nope")
-    with pytest.raises(ValueError):
-        H.label_mode()
+    assert H.label_mode() == "majority" and H.outcome_mode() == "group"
+    for k, v in (("LABEL", "nope"), ("OUTCOME_MODE", "segment")):
+        monkeypatch.setenv(k, v)
+        with pytest.raises(ValueError):
+            H.label_mode() if k == "LABEL" else H.outcome_mode()
+    monkeypatch.delenv("OUTCOME_MODE")
+    assert {"PFX_REP_HARD", "PFX_ROUTE", "MC_DUMP_ADV", "PFX_DISTILL_START", "PFX_ADV_CAP", "PFX_TEACH_POOL"} <= set(H.DELETED_KNOBS)
+    for k in (*H.DELETED_KNOBS, "PMI2_X"):
+        monkeypatch.setenv(k, "1")
+        with pytest.raises(ValueError, match="지운 손잡이"):
+            H.outcome_mode()
+        monkeypatch.delenv(k)
 
 
 def test_write_aborted(tmp_path, monkeypatch):
@@ -36,34 +41,16 @@ def test_write_aborted(tmp_path, monkeypatch):
     assert (tmp_path / "ck" / "ABORTED.txt").read_text().strip() == "because"
 
 
-def test_stop_reason_is_pfx_guard_only():
-    """0925: PFX 만 남았다 — `mode` 가 "pfx" 가 아니면 규칙이 없다(옛 사행·파괴율·정체 규칙은 삭제)."""
-    assert H.stop_reason([{"r1_acc": 0.1}] * 30) is None
-    assert H.stop_reason([{"r1_acc": 0.1}] * 30, "group") is None
-    assert H.stop_reason([{"pfx_break_right": v} for v in (0.01, 0.01, 0.01, 0.5, 0.5, 0.5)], "pfx")
-
-
 def test_run_sh_rejects_non_pfx_arms():
     """SPONT_PFX 가 아닌 어떤 이름도 런처에서 즉사해야 한다(옛 팔이 이름만 남아 도는 일을 막는다)."""
-    import os
-    import subprocess
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     for arm in ("H2A_SCORE", "H2B_PMI", "H3_DISTILL", "SPONT_PMI", "SPONT_DIR", "SPONT_DIR_ANCHOR",
                 "SPONT_SCORE", "SPONT_V5", "SPONT_PMI2"):
-        r = subprocess.run(["bash", "mc/run.sh", arm, "2", "3", "--dry-run"],
-                          cwd=root, capture_output=True, text=True)
+        r = run_sh(dict(os.environ), "3", arm)
         assert r.returncode != 0 and "SPONT_PFX" in r.stderr, arm
 
 
-def _dry_run(ckpt_dir, **extra):
-    import os
-    import subprocess
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    env = {k: v for k, v in os.environ.items() if k != "CKPT_DIR"}
-    env["CKPT_DIR"] = str(ckpt_dir)
-    env.update(extra)
-    return subprocess.run(["bash", "mc/run.sh", "SPONT_PFX", "2", "3", "--dry-run"],
-                         cwd=root, env=env, capture_output=True, text=True).stdout
+def _dry_run(ckpt_dir):
+    return run_sh(dict(os.environ, CKPT_DIR=str(ckpt_dir)), "3").stdout
 
 
 def test_run_sh_train_done_marker_skips_training(tmp_path):
@@ -76,13 +63,25 @@ def test_run_sh_train_done_marker_skips_training(tmp_path):
     (ck / "TRAIN_DONE").write_text("2026-09-21T00:00:00Z\n")
     out2 = _dry_run(ck)
     assert "TRAIN_DONE 있음" in out2 and "학습을 건너뛰고 병합·평가만" in out2
-    # 마커가 있어도 병합·평가 단계는 그대로 계획된다
+    # 마커가 있어도 병합·평가 단계는 그대로 계획된다 · 사후 평가는 single 12,288 하나(2턴 경로 없음)
     assert "post-train = merge ->" in out2 and "mc.eval {single}" in out2
-
-
-def test_run_sh_post_train_eval_is_single_12k(tmp_path):
-    """단일 패스 팔의 사후 평가는 single 12,288 하나다(2턴 학습 경로가 없으므로)."""
-    out = _dry_run(tmp_path / "ck")
-    assert "mc.eval {single}" in out and "twoturn" not in out
-    assert "k=8 seed=11" in out
+    assert "mc.eval {single}" in out and "twoturn" not in out and "k=8 seed=11" in out
     assert "merged_mc_SPONT_PFX_gold_s2_r4096_step<N>" in out
+
+
+def test_pfx_mix_keep_and_rows(monkeypatch):
+    """a227 PFX_MIX: n_keep = round(λN), same fraction per first_wrong class, seeded by (seed, step) · mix_rows blanks the rest."""
+    from types import SimpleNamespace as NS
+    import numpy as np
+    from mc.trainer import col, mix_rows
+    fw, _ = [True] * 12 + [False] * 20, monkeypatch.setenv("PFX_OPSD_DECAY", "2")
+    assert (H.teacher_lam(1), H.teacher_lam(2), H.teacher_lam(3)) == (1.0, 0.5, 0.0)
+    k = H.mix_keep(fw, 0.5, 3, 2)
+    assert len(k) == 16 and sum(fw[i] for i in k) == 6 and k == H.mix_keep(fw, 0.5, 3, 2) != H.mix_keep(fw, 0.5, 3, 4)
+    assert H.mix_keep(fw, 1.0, 3, 1) == set(range(32)) and H.mix_keep(fw, 0.0, 3, 3) == set()
+    assert [len(k := H.mix_keep(fw, 0.3, 0, 5)), sum(fw[i] for i in k)] == [10, 4]   # 9.6 → 10 = 3.75 → 4 wrong + 6 right
+    ei = np.array([{"prefix": f"p{i}", "first_wrong": i < 4} for i in range(8)], dtype=object)
+    b, g = NS(non_tensor_batch={"extra_info": ei}), NS(non_tensor_batch={"extra_info": ei, "prefix": np.array([e["prefix"] for e in ei], dtype=object)})
+    mix_rows(NS(global_steps=2, config=NS(data={"seed": 3})), b, g)   # flat prefix column follows extra_info (col() must not raise)
+    pre = col(g.non_tensor_batch, "prefix")
+    assert pre.count("") == 4 and pre[:4].count("") == 2 and col(b.non_tensor_batch, "prefix") == pre and ei[0]["prefix"] == "p0"

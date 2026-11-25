@@ -42,7 +42,7 @@ trap 'kill $CLEAN 2>/dev/null' EXIT
 [ -e $D/checkpoints/$L/TRAIN_DONE ] && grep -q "steps=$ST " $D/checkpoints/$L/TRAIN_DONE || env $U $X VLLM_UTIL=${VLLM_UTIL:-0.4} \
   PFX_TRUNC=mask PFX_BREAK_W=2 PFX_REP=0.25 LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=sample_weight LR=1e-6 \
   CLIP_HIGH=0.28 MINI_BATCH=16 TRAIN_BATCH=${TB_OVERRIDE:-32} RESP_LEN=$RL MAX_PROMPT=6000 DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=$ROOT/envs/verl09 \
-  EVAL_STEPS=0 SAVE_FREQ=10 TAG=$TG DATA_TRAIN=$TR ${MODEL:+MODEL_PATH=$MODEL} ${N_GPUS:+N_GPUS=$N_GPUS} bash mc/run.sh SPONT_PFX $SD $ST
+  EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-5} TAG=$TG DATA_TRAIN=$TR ${MODEL:+MODEL_PATH=$MODEL} ${N_GPUS:+N_GPUS=$N_GPUS} bash mc/run.sh SPONT_PFX $SD $ST
 [ -z "$SMK" ] || { echo "[a78] smoke $ARM 2스텝 끝 — $L"; exit 0; }
 M=$($PY -m mc.probe --merge_only $D/checkpoints/$L/global_step_$ST/actor)
 for c in $D/checkpoints/$L/global_step_*; do [ "$c" = "$D/checkpoints/$L/global_step_$ST" ] || rm -rf "$c"; done   # 10-13: 중간 체크포인트(47 GB씩) 삭제 — 마지막 스텝만 남김(연장용)

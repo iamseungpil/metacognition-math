@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=${ROOT:-/hdd_data/seungpil}; R_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=${REPO:-$(cd "$R_DIR/../.." && pwd)}   # scripts/remote 복사본: 경로는 ROOT·REPO 로(기본 = 이 박스)
 export ROOT REPO
 cd "$REPO"
-export PROMPT_VARIANT=plain HF_HOME=$ROOT/scratch/hf_home VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
+export PROMPT_VARIANT=${PROMPT_VARIANT:-plain} HF_HOME=$ROOT/scratch/hf_home VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
 PY=${PY:-$ROOT/envs/verl09/bin/python}
 D=$ROOT/scratch; A=$R_DIR; NCH=12
 M2=${M2:-$D/models/Qwen3-4B-Instruct-2507}; TG=${TG:-dapo}; SRC=${SRC:-dapo}

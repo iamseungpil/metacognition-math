@@ -1,6 +1,4 @@
-r"""프롬프트 문맥 — 1턴 프롬프트(현행 `math_opt` 와 바이트 동일, `PROMPT_VARIANT`) · 형제 합의 상태 · 1턴 답.
-2턴 NOTICE 셀(H1 요인설계)은 끝났고 생성 경로는 0924 에 뺐다 — 남은 알림 문구·함수도 수정 38 에서 삭제(백업
-/hdd_data/seungpil/tmp/context.py.pre38)."""
+r"""프롬프트 문맥 — 1턴 프롬프트(현행 `math_opt` 와 바이트 동일, `PROMPT_VARIANT`) · 형제 합의 상태 · 1턴 답."""
 from __future__ import annotations
 
 import os
@@ -45,7 +43,9 @@ SOLVE_MATH_OPT = MATH_RULES + "\n" + _PERMISSION + _BLOCK + _DECISION + MATH_CLO
 #:   고정). 왜: 허가문이 «let me verify…» 상투구를 프롬프트로 직접 심는다 — 행위(실제 재계산)를
 #:   보상하는 v4 는 문구를 주지 않고 정책이 스스로 하게 둔다(analysis/habit_0922).
 SOLVE_MATH_PLAIN = MATH_RULES + "\n" + MATH_CLOSING
-VARIANTS = {"math_opt": SOLVE_MATH_OPT, "plain": SOLVE_MATH_PLAIN}
+#: ★`plain_user`(10-30 Gemma 4 E2B) — `plain` 과 같은 글인데 system 턴 없이 **user 턴 끝**에 붙인다(Gemma 는 system 지시를
+#:   무시해 boxed 61%→85%, a138). Qwen 의 `plain` 배치는 그대로다.
+VARIANTS = {"math_opt": SOLVE_MATH_OPT, "plain": SOLVE_MATH_PLAIN, "plain_user": SOLVE_MATH_PLAIN}
 
 
 def default_variant() -> str:
@@ -56,21 +56,40 @@ def default_variant() -> str:
     return v
 
 
+def head_variant() -> str:
+    """앞부분(prefix) 머리를 만드는 곳(`turn1_prompt(…, "plain")` 이던 자리) — `PROMPT_VARIANT=plain_user` 면 그것, 아니면 plain."""
+    return "plain_user" if (os.environ.get("PROMPT_VARIANT") or "").strip().lower() == "plain_user" else "plain"
+
+
 def build_math_prompt(problem: str, variant: str | None = None) -> list[dict]:
-    """chat 메시지 — [system(변형), user(문제)]. `variant=None` → `PROMPT_VARIANT`."""
+    """chat 메시지 — [system(변형), user(문제)]; `plain_user` 는 [user(문제 + 빈 줄 + 지시)]. `variant=None` → `PROMPT_VARIANT`."""
     variant = variant or default_variant()
     if variant not in VARIANTS:
         raise ValueError(f"[MC] unknown prompt variant: {variant!r} "
                          f"(mc 는 {'|'.join(VARIANTS)} 뿐이다)")
+    if variant == "plain_user":
+        return [{"role": "user", "content": str(problem).strip() + "\n\n" + VARIANTS[variant]}]
     return [{"role": "system", "content": VARIANTS[variant]},
             {"role": "user", "content": str(problem).strip()}]
 
 
+#: 11-06 생각 모드(Qwen3 혼합 1.7B/8B): 모델이 응답 맨 앞에 쓰는 여는 말(토큰 151667 + "\n").
+THINK_OPEN = "<think>\n"
+
+
+def think_on() -> bool:
+    """`MC_THINK=1` → 생각 모드(빈 <think></think> 없음) · 미설정/0 → 끔(옛 판과 바이트 동일) · 그 밖 값은 즉사."""
+    v = os.environ.get("MC_THINK") or "0"
+    if v not in ("0", "1"):
+        raise ValueError(f"[MC] MC_THINK={v!r} — 0|1")
+    return v == "1"
+
+
 def render_chat_messages(tok, msgs: list[dict]) -> str:
-    """`enable_thinking=False` 를 시도하고 템플릿이 그 kwarg 를 모르면 없이 재시도한다."""
+    """`enable_thinking=think_on()` 를 시도하고 템플릿이 그 kwarg 를 모르면 없이 재시도한다."""
     try:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
-                                       enable_thinking=False)
+                                       enable_thinking=think_on())
     except TypeError:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
@@ -78,16 +97,9 @@ def render_chat_messages(tok, msgs: list[dict]) -> str:
 def render_generation_prompt(tok, variant: str | None, problem: str) -> str:
     return render_chat_messages(tok, build_math_prompt(problem, variant))
 
-#: 합의 상태(`src/training/trial2.agreement_state` 와 같은 이름·임계값).
 #: 수정 51 문맥 증류 선생님 머리(문제 뒤) — 자기 풀이 없이 «이전 답 X» 사실만(정오 없음). 0921 H1 fact/notx 원문.
 FACT_TMPL = ("\n\nNote: a previous attempt at this problem answered {answer}. Solve it "
              "again from scratch and give the final answer in \\boxed{{}}.")
-#: 수정 85 셋째 풀이 교사 머리(문제 뒤) — 두 답이 엇갈린다는 사실만(풀이·정답·정오 없음).
-TIE_TMPL = ("\n\nNote: two previous attempts at this problem answered {x} and {y}, which disagree. Solve it "
-            "again from scratch and give the final answer in \\boxed{{}}.")
-STOP_NOTE = "\n\n[Verification: the final answer above is correct. No further checking is needed; finish your response.]"   #: 수정 82 끝내기 선생님 문맥
-
-AGREE_STATES = ("ALL_SAME", "DOMINANT", "SPLIT", "SCATTER", "NOANS")
 
 
 def agreement_state(answers, *, k: int | None = None) -> dict:

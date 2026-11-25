@@ -1,0 +1,9 @@
+# a221 (11-19): round-2 on-policy RLBT. = countdown_6arm, but resume loads the actor MODEL only (the kept step-20 checkpoint has no
+# optimizer/extra shards). Ref/teacher = MODEL_PATH (base Qwen3-4B-Instruct-2507); actor = step-20 weights via trainer.resume_mode=auto.
+defaults:
+  - countdown_6arm
+  - _self_
+actor_rollout_ref:
+  actor:
+    checkpoint:
+      load_contents: [model]
