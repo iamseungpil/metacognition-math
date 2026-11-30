@@ -12,8 +12,8 @@ Common prefix of every command:
 | Version (VNAME) | Launcher | Settings that define it | Test, 5 sets (seed 3) |
 |---|---|---|---|
 | TdecayB0 (old best) | `a78r_tdecay_long.sh` | train cap 7,168; teacher 1.0 steps 1-10, 0.25 after; K 32; `VX="PFX_GUARD_ABS=9 PFX_TRUNC_R=0"` | 20: .563, 40: .529, 100: .486 |
-| TdecayB0r (rerun of B0, 11-25) | `a78r_tdecay_long.sh` | same command as B0 + `MC_LEAN_LOGITS=1 MC_ENT_CHUNK=1` (same values, faster); `LSTEPS=20` | running |
-| ToffB0r (B0r step 20, teacher off) | `a226b_b0r_off_wait.sh` -> `a225_round_coef.sh` | `COEF=0 RL_PFX=7168 MP_OVR=9000`, K 32, start = merged B0r step 20 | queued after B0r |
+| TdecayB0r (rerun of B0, 11-25) | `a78r_tdecay_long.sh` | same command as B0 + `MC_LEAN_LOGITS=1 MC_ENT_CHUNK=1` (same values, faster); `LSTEPS=20` | trained 11-26 (steps 16-20 reward .259 = B0 .258); eval waiting for a GPU |
+| ToffB0r (B0r step 20, teacher off) | `a226b_b0r_off_wait.sh` -> `a225_round_coef.sh` | `COEF=0 RL_PFX=7168 MP_OVR=9000`, K 32, start = merged B0r step 20 | held (queue/held_1126); restarts the problem draw at step 1 = repeats B0r steps 1-20 problems, fix pending (docs/STATUS_1201.md) |
 | TdecayL30k100W20 (main, cap 20k) | `a209_decay.sh` | `DEC=30 RL_PFX=20480`, `PFX_OPSD_K=100`, linear teacher decay 1 -> 0 | 10: .522, 20: .526, 40: .502 |
 | TdecayL20k100W20 (decay 20) | `a209_decay.sh` | `DEC=20`, rest = main | 20: .535 / .526 / .531 (seeds 3/5/7) |
 | TdecayL20k100W20c7 | `a209_decay.sh` | decay 20 with `RL_PFX=7168` | 10: .515 |
@@ -28,4 +28,4 @@ Exact command of the old best run (B0):
 
 Helpers: `a220b_eval_wait.sh VNAME SEED "steps"` submits evals when a checkpoint is kept; `a227_hf_backup.py` copies data, eval outputs and merged
 weights to the private HF repos (`metacot-cd9-data`, `rlbt-ckpt-archive/method_1125`). `analysis_1125/` holds the read-out scripts
-(`pt.py` scores, `diag2.py` step-to-step change with bootstrap CI, `sol.py` solution features, `sig.py` paired tests, `trend.py` training trend).
+(status 12-01: `docs/STATUS_1201.md`; 11-25/26 helpers a228 eval-first waiter, a229 21:00 release, a230 HF upload of B0r step 20, a231 07:00 stop) (`pt.py` scores, `diag2.py` step-to-step change with bootstrap CI, `sol.py` solution features, `sig.py` paired tests, `trend.py` training trend).

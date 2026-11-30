@@ -14,3 +14,4 @@
 - One checkpoint moves ±1.5 pts on the 5 test sets: call a rise or a fall only when two or more points agree (11-25).
 - Upload the best run's weights to HF before any cleanup, and write every deletion in the ledger (B0 step 20 was lost) (11-25).
 - Asking for OK and then acting before the answer is a violation; a question from the user is not an approval (11-24).
+- When the user gives a constraint ("only GPU 7 tonight"), do not add automation that stops running jobs on my own; ask or leave it (11-25).

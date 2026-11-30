@@ -3314,3 +3314,11 @@ Reading: GRPO/RLSD never rise above ~.47, so they have nothing to lose. RLBT/RLR
 - 11-13 K=100 arm queued (user): rl_TdecayB0k100W20_s3_L20, p99, same as k64 arm with PFX_OPSD_K=100; evals to add with the k8/k64 evals.
 - 11-13 17:30 another user's jobs took GPUs 4-7 (16:57, 17:08); yield guard stopped our workers there. Killed: GRPO (79, resumes from 70), SDPO (93, from 90), OPSD (7, from 0), S0W20 (8, from 0). Resubmitted with the same priorities; we now have GPUs 0-3 only.
 - 11-13 paper: setup paragraph -> shared budget (32x8, T 1.0, cap 20,480, lr 1e-6, weighted problems), OPSD pending row; method 3.2 theory tightened (Gibbs identity, entropy gap = mean PMI, S concave + Jensen). EN refs p.9. Table still old-setting numbers until final fill; appendix caps (7,168/12,288) not yet resynced; Docs doc not yet synced.
+
+## 11-25 – 12-01 — B0 rerun, cap-20k baselines, decline analysis (summary: docs/STATUS_1201.md)
+- B0r (same command as B0, seed 3) trained to step 20 on 11-26 00:25. Steps 11-15 reward/len/clip .439/4,669/.354 (B0 .442/4,741/.369); 16-20 .259/5,902/.688 (B0 .258/5,861/.685). Test not yet measured (all 8 GPUs taken by another user since 11-26 01:46; our 4 jobs killed, jsons in queue/held_1126).
+- Cap-20k baselines, seed 3, 5-set test, hdev-chosen step: GRPO .460 [40], RLSD .450 [20], SDPO .339 [20], OPSD .370 [20], RLRT .562 [60]; old B0 .563 [20]. B0 − RLRT = −0.0 [−2.6, +2.5] → tie at 3x fewer steps.
+- Decay 20 closed: 20→40 s3 .535→.524, s5 .526→.520 (−0.7 [−2.3, +0.9]).
+- Decline = first-attempt accuracy: RLBT 7k 20→100 .537→.462 (mid tercile .60→.46), first solution 49k→27k chars; RLRT 20→60 .492→.522 and longer (23k→31k).
+- 12-01 check of ToffB0r (a225, COEF=0): teacher term is zeroed correctly; but the weighted sampler restarts at step 1 with SEED=3, so the run re-draws B0r's steps 1-20 problems in the same order. Fix (skip the first 640 draws) proposed, not implemented. Optimizer state is fresh (weights-only checkpoint).
+- HF: deleted merged/merged_hedgeT_s5_step10_step10 and merged/merged_pub_rlsd_s3_step10_step10 (8.1 GB each), squashed rlbt-ckpt-archive history (60→1 commit), uploaded merged B0r step 20 (11-26 02:05).
