@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# a141 (10-31): Qwen3-8B 기본 모델 평가 — a117(AIME24·25·HMMT25 k16)·a120(MATH-500·MATH L5·MMLU-Pro·hdev k4)과 같은 생성 설정, PROMPT_VARIANT=plain, 병합 없음. 출력 eval/f_q8_base_<벤치>
+set -euo pipefail
+cd /home/ubuntu/seungpil/metacognition-math
+export PROMPT_VARIANT=plain HF_HOME=/hdd_data/seungpil/scratch/hf_home HF_DATASETS_OFFLINE=1 VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=/hdd_data/seungpil/tmp
+PY=/hdd_data/seungpil/envs/verl09/bin/python; D=/hdd_data/seungpil/scratch; M=${Q8:-$D/models/Qwen3-8B}; G=$D/analysis/u_checks_0925/a79_gen.py
+S="--temperature 0.7 --top_p 0.8 --top_k 20 --max_tokens 38912 --seed 11"
+for t in aime24:HuggingFaceH4/aime_2024:train aime25:math-ai/aime25:test hmmt25:MathArena/hmmt_feb_2025:train; do
+  o=$D/eval/f_q8_base_${t%%:*}; r=${t#*:}; [ -s $o/texts.jsonl ] || $PY $G --protocol single --model_path $M --dataset hf:${r} --k 16 $S --out_dir $o
+done
+for b in math500:hf:HuggingFaceH4/MATH-500:test mathl5:parquet:$D/data/eval_extra_mathl5.parquet mmlupro:parquet:$D/data/eval_extra_mmlupro.parquet hdev:parquet:$D/data/hdev_all.parquet; do
+  tag=${b%%:*}; ds=${b#*:}; o=$D/eval/f_q8_base_${tag}; [ -s $o/texts.jsonl ] || $PY $G --protocol single --model_path $M --dataset $ds --k 4 $S --out_dir $o
+done
+echo "[a141] q8 base eval done"

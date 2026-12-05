@@ -8,7 +8,9 @@ import pytest
 from mc import shift_check as S
 
 
-def test_score_trees_chunks_blocks_in_order(monkeypatch):
+def test_score_trees_chunks_blocks_in_order_and_splits_on_oom(monkeypatch):
+    import torch
+
     import mc.trainer as T
     calls = []
     devs = []
@@ -19,13 +21,7 @@ def test_score_trees_chunks_blocks_in_order(monkeypatch):
     assert calls == [2, 2, 1, 1]                            # 10 + 6·2 ≤ 22 — 넘기 전에 나눈다
     assert set(devs) == {None} and S.score_trees(None, trees[1:], dev="cuda:0") == [2.0] and devs[-1] == "cuda:0"
 
-
-def test_score_trees_splits_on_oom(monkeypatch):
-    import torch
-
-    import mc.trainer as T
-
-    def ts(m, pre, bl, dev=None):
+    def ts(m, pre, bl, dev=None):                        # OOM 이면 블록을 반으로 나눠 다시
         if len(bl) > 1:
             raise torch.cuda.OutOfMemoryError("fake")
         return [float(bl[0][0])]
@@ -55,7 +51,7 @@ def test_v5_candidates_fixed_per_group():
     assert S.v5_candidates("5", {"gold": "42", "maj": "7"}, fins, ["5", *fins, "42", "7"]) == (c1, s1)   # 행과 무관
 
 
-def test_w_ans_share_and_committed_rule_reexport():
+def test_w_ans_share_and_commit_weight_logistic_on_logit():
     h0 = {0: {"A0": math.log(0.6), "L": math.log(0.3), "d": math.log(0.1)}}
     h1 = {0: {"A0": math.log(0.2), "L": math.log(0.2), "d": math.log(0.1)}}
     hn = {0: {"A0": math.log(0.2), "L": math.log(0.2), "d": float("nan")}}      # 후보가 NaN 인 머리는 빠진다
@@ -63,9 +59,6 @@ def test_w_ans_share_and_committed_rule_reexport():
     assert S.w_ans([h0, h1], "A0", ["A0", "L", "d"]) == pytest.approx((0.6 + 0.4) / 2)
     assert S.w_ans([h0, hn], "A0", ["A0", "L", "d"]) == pytest.approx(0.6)
     assert math.isnan(S.w_ans([{0: {"A0": float("nan"), "L": 0.0}}], "A0", ["A0", "L"]))
-
-
-def test_commit_weight_logistic_on_logit():
     assert S.commit_weight(0.5) == pytest.approx(1 / (1 + math.exp(-S.COMMIT_A)))
     assert S.commit_weight(1.0) > S.commit_weight(1 - 1e-6) > S.commit_weight(0.9) and S.commit_weight(1.0) < 1
     assert S.commit_weight(0.3, a=0.0, b=1.0) == pytest.approx(0.3)                 # a=0,b=1 이면 항등
@@ -84,6 +77,7 @@ class CharTok:                                            # 글자 = 토큰(HF �
 
 
 def test_box_requests_and_rows(monkeypatch):
+    """박스마다 끝 토큰 자리 블록 · 점수 → 행. 수정 27a T1: prior=True 면 같은 후보·박스 구조를 응답 시작 자리(문제만)에서 — 트리 앞부분 = 머리뿐."""
     monkeypatch.setattr(S.ctx, "turn1_prompt", lambda tok, prob, v: "P:" + prob)
     recs = [{"uid": "u", "problem_idx": 0, "problem": "Q", "gold": "42", "selected": True, "final_answer": "42",
              "text": "step \\boxed{7} then so the answer is \\boxed{42}."},
@@ -100,14 +94,6 @@ def test_box_requests_and_rows(monkeypatch):
     b0, b1 = rows[0]["boxes"]
     assert b0["answer"] == "7" and b1["answer"] == "42" and b0["w_ans"] > b1["w_ans"] - 1 and 0 <= b0["commit_weight"] <= 1
     assert rows[0]["selected"] is True and b1["cut"] == recs[0]["text"].rindex("}") + 1
-
-
-def test_box_requests_prior_scores_at_response_start(monkeypatch):
-    """수정 27a T1: prior=True 면 같은 후보·박스 구조를 응답 시작 자리(문제만)에서 — 트리 앞부분 = 머리뿐, 블록 자리 = len(머리)."""
-    monkeypatch.setattr(S.ctx, "turn1_prompt", lambda tok, prob, v: "P:" + prob)
-    recs = [{"uid": "u", "problem_idx": 0, "problem": "Q", "gold": "42", "selected": True, "final_answer": "42",
-             "text": "step \\boxed{7} then so the answer is \\boxed{42}."}]
-    post = S.box_requests(CharTok(), recs, heads=S.V5_HEADS[:2], cap=8)
-    trees, meta, items = S.box_requests(CharTok(), recs, heads=S.V5_HEADS[:2], cap=8, prior=True)
-    assert trees[0][0] == [ord(c) for c in "P:Q"] and {b[0] for b in trees[0][1]} == {3}
-    assert meta == post[1] and items[0]["boxes"] == post[2][0]["boxes"]          # 행 맞춤(k·자름 글자·답·후보) 동일
+    pt, pm, pi = S.box_requests(CharTok(), recs, heads=S.V5_HEADS[:2], cap=8, prior=True)
+    assert pt[0][0] == [ord(c) for c in "P:Q"] and {b[0] for b in pt[0][1]} == {3}
+    assert pm == meta and pi[0]["boxes"] == items[0]["boxes"]                   # 행 맞춤(k·자름 글자·답·후보) 동일

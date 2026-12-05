@@ -3,5 +3,5 @@
 import os
 
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
-for _k in [k for k in os.environ if k in ("PFX_FORK", "PFX_REP", "PFX_BREAK_W", "PFX_STOP", "PFX_STOP_W", "PFX_TAIL0", "PFX_CHECK_COST", "PFX_CHECK_W", "PFX_RIGHT_SHARE", "W_PMI2") or k.startswith("PMI2_")]:
-    os.environ.pop(_k)                 # 셸에 남은 실험 손잡이가 테스트를 오염시키지 않게
+for _k in [k for k in os.environ if k in ("W_PMI2", "MC_THINK") or k.startswith(("PFX_", "PMI2_"))]:
+    os.environ.pop(_k)                 # 셸에 남은 실험 손잡이가 테스트를 오염시키지 않게(테스트마다 delenv 하지 않는다)

@@ -14,9 +14,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mc.credit import dir_weights, fork_weights
 from mc.grade import boxed_answer, boxed_spans, grade_answer
-from mc.shift_check import _enc, leak_point
+from mc.shift_check import _enc
 
 # ── 팔 명세 ──────────────────────────────────────────────────────────────────
 MC_ARM_SPECS: dict[str, dict] = {
@@ -28,6 +27,19 @@ MC_ARM_SPECS: dict[str, dict] = {
 def _f(env: str, default: float) -> float:
     v = os.environ.get(env)
     return default if v is None or not str(v).strip() else float(v)
+
+
+def teacher_lam(step: int) -> float:
+    """Teacher weight λ = max(0, 1 − (step−1)/PFX_OPSD_DECAY) (same as RLRT `_compute_rlsd_lambda`); no decay → 1."""
+    return max(0.0, 1.0 - (step - 1) / d) if (d := _f("PFX_OPSD_DECAY", 0.0)) > 0 else 1.0
+
+
+def mix_keep(first_wrong: list, lam: float, seed: int, step: int) -> set:
+    """PFX_MIX=1 (a227): prompt indices that keep their prefix. n = round(λ·N), wrong-class share = round(n·N_wrong/N)
+    (same fraction in each first_wrong class; two classes → largest remainder), RNG seeded by (data seed, step)."""
+    N, rng, w = len(first_wrong), random.Random(1_000_003 * seed + step), [bool(x) for x in first_wrong]
+    n = int(lam * N + 0.5); kw = int(n * sum(w) / max(1, N) + 0.5)   # noqa: E702
+    return set(rng.sample([i for i in range(N) if w[i]], kw)) | set(rng.sample([i for i in range(N) if not w[i]], n - kw))
 
 
 def arm_spec(arm: str) -> dict:
@@ -44,15 +56,22 @@ def label_mode() -> str:
     return m
 
 
+#: 지운 손잡이(+ `PMI2_*`) — 설정돼 있으면 `outcome_mode` 가 즉사시킨다(옛 큐 명령이 조용히 다른 팔로 도는 것을 막는다).
+DELETED_KNOBS = ("W_PMI2", "PFX_CHECK_COST", "PFX_CHECK_W", "PFX_RIGHT_SHARE", "PFX_STOP", "PFX_STOP_W", "PFX_TAIL0", "PFX_REP_HARD", "PFX_DISTILL_ROWS",
+                 "PFX_ALLOC", "PFX_ALLOC_SHUF", "PFX_CONFIRM", "PFX_BRAKE", "PFX_KEEP", "PFX_CELL_KEEP", "PFX_CELL_BREAK", "PFX_ONPOL", "PFX_FIN", "PFX_OUTCOME",
+                 "PFX_VERDICT_SRC", "PFX_PROBE_TAU", "PFX_DISTILL_SIGN", "PFX_VERDICT", "PFX_VERDICT_MIN", "PFX_ROUTE", "MC_DUMP_ADV",
+                 "PFX_DISTILL_START", "PFX_DISTILL_NOTE", "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACH_BRIDGE", "PFX_TEACHER", "PFX_FORK", "PFX_DISTILL_SHUF")
+
+
 def outcome_mode() -> str:
     """`OUTCOME_MODE`(기본 group) — SPONT_PFX 는 group 전용(pfx_rewards 가 즉사시킨다)."""
     m = (os.environ.get("OUTCOME_MODE") or "group").strip().lower()
     if m != "group":
         raise ValueError(f"[MC] OUTCOME_MODE={m!r} — SPONT_PFX 는 group 전용")
-    stale = sorted(k for k in os.environ if k in ("W_PMI2", "PFX_CHECK_COST", "PFX_CHECK_W", "PFX_RIGHT_SHARE", "PFX_STOP",
-                                                          "PFX_STOP_W", "PFX_TAIL0") or k.startswith("PMI2_"))
-    if stale:                                  # 지운 손잡이 — 옛 큐 명령이 조용히 다른 팔로 도는 것을 막는다
-        raise ValueError(f"[MC] 지운 손잡이 {stale} — PMI2/U/Dir/R4(0925)·R2 검산 비용(수정 33)·맞은 첫 답 표집 몫(28f ii, 수정 38)·멈춤 STOP·TAIL0(수정 43) — 실패로 삭제됨")
+    stale = sorted(k for k in os.environ if k in DELETED_KNOBS or k.startswith("PMI2_"))
+    if stale:
+        raise ValueError(f"[MC] 지운 손잡이 {stale} — PMI2·R2 검산 비용·STOP·TAIL0·REP_HARD·DISTILL_ROWS·ALLOC·CONFIRM·BRAKE·KEEP·FIN·OUTCOME·VERDICT·ROUTE"
+                         "·MC_DUMP_ADV·DISTILL_START/NOTE/CLEAN·ADV_CAP·TEACH_POOL/BRIDGE·TEACHER=policy·FORK·DISTILL_SHUF(사유: 사전등록 수정 33–97·docs/RESULTS_cd9.md) — 실패로 삭제됨")
     return m
 
 
@@ -63,13 +82,13 @@ def describe() -> str:
 
 # ── 중단 규칙 — PFX 는 파괴 가드 하나뿐이다 ─────────────────────────────────────
 PFX_BREAK_LIMIT, PFX_BREAK_SPAN = 0.05, 3   #: PFX 유일한 가드(`pfx_guard`) — 하한 .05 · 기준선·최근 창 3스텝
+FORK_OOM_MAX = 0.1   #: 눈 가린 나 채점 OOM 몫이 이를 넘으면 중단(선생님이 조용히 꺼지는 것을 막음)
 
 HISTORY: list[dict] = []
 
 
 def first_ref_path(name: str = "FIRST_REF.txt") -> Path | None:
-    d = os.environ.get("MC_CKPT_DIR")
-    return (Path(d) / name) if d else None
+    return (Path(d) / name) if (d := os.environ.get("MC_CKPT_DIR")) else None
 
 
 def pfx_guard(steps) -> str | None:
@@ -83,29 +102,25 @@ def pfx_guard(steps) -> str | None:
     for key in (f"pfx_break_right{live}", f"gold_pfx_break_right{live}"):   # 라벨 판은 보상이 스스로 낮춘다 → gold 로도 본다
         if key not in ref and live and key[:-5] in ref:
             ref[key] = ref[key[:-5]]
-        xs = [v for v in (float(s.get(key, "nan")) for s in steps) if v == v]
+        xs, fresh = [v for v in (float(s.get(key, "nan")) for s in steps) if v == v], key not in ref
         if key not in ref and len(xs) >= PFX_BREAK_SPAN:
             ref[key] = sum(xs[:PFX_BREAK_SPAN]) / PFX_BREAK_SPAN
             if p is not None:
                 p.write_text(json.dumps(ref))
-        m = sum(xs[-PFX_BREAK_SPAN:]) / PFX_BREAK_SPAN if len(xs) >= PFX_BREAK_SPAN else 0.0
-        lim = max(PFX_BREAK_LIMIT, 2 * ref.get(key, PFX_BREAK_LIMIT))
+        m = sum(xs[-PFX_BREAK_SPAN:]) / PFX_BREAK_SPAN if len(xs) >= PFX_BREAK_SPAN + fresh else 0.0   # 수정 85b: 새 학습은 스텝 1(학습 전 정책) 을 창에서 뺀다 · resume 은 그대로
+        lim = _f("PFX_GUARD_ABS", 0.0) or max(PFX_BREAK_LIMIT, 2 * ref.get(key, PFX_BREAK_LIMIT))   # 수정 53: 씨앗 무관 절대 한계
         if key in ref and m > lim:
             return (f"PFX 파괴 가드 — {key} 최근 {PFX_BREAK_SPAN}스텝 평균 {m:.4f} > {lim:.4f}"
-                    f"(= max(.05, 2 × 기준선 {ref[key]:.4f})): 맞은 첫 답을 깨고 있다.")
-    return None
-
-
-def stop_reason(steps, mode: str | None = None) -> str | None:
-    """PFX(`mode="pfx"`)는 첫 답이 프롬프트에 고정이라 사행·파괴율 규칙이 면제고, `pfx_guard` 하나만 본다."""
-    if mode == "pfx":
-        return pfx_guard(steps)
+                    f"({'절대 한계 PFX_GUARD_ABS' if _f('PFX_GUARD_ABS', 0.0) else 'max(.05, 2 × 기준선)'}, 기준선 {ref[key]:.4f})"
+                    ": 맞은 첫 답을 깨고 있다.")
+    last = steps[-1] if steps else {}
+    if "ds_oom" in last and last["ds_oom"] > FORK_OOM_MAX * max(1.0, last["ds_rows"] + last["ds_oom"]):   # 리뷰 10-12·10-17: 선생님 채점이 조용히 꺼지지 않게
+        return f"눈 가린 나 채점 OOM {last['ds_oom']:.0f}/{last['ds_rows'] + last['ds_oom']:.0f} > {FORK_OOM_MAX:.0%} — 선생님이 조용히 꺼진다."
     return None
 
 
 def write_aborted(reason: str) -> None:
-    d = os.environ.get("MC_CKPT_DIR")
-    if d:
+    if d := os.environ.get("MC_CKPT_DIR"):
         try:
             Path(d).mkdir(parents=True, exist_ok=True)
             (Path(d) / "ABORTED.txt").write_text(reason + "\n")
@@ -130,20 +145,18 @@ def char_to_tok(tok, ids, c: int) -> int:
 def token_rewards(data, tok, trainer, step) -> tuple[list, dict, dict]:
     """(토큰 보상 [B, T], 구간 크레딧 {행: (시작토큰, [토큰별])}, 계기) — 유일한 팔 SPONT_PFX 로 곧장 위임."""
     arm = str(getattr(getattr(trainer.config, "algorithm", None), "math_arm", "") or "").upper()
-    spec = arm_spec(arm)
-    return pfx_rewards(data, tok, trainer, step, spec)
+    return pfx_rewards(data, tok, trainer, step, arm_spec(arm))
 
 
 def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
     r"""SPONT_PFX — 응답 = 고정 앞부분(프롬프트, `mc.trainer.prefix_agent_loop`) 뒤 이어 쓰기. r = 1[앞부분+이어 쓰기의
     최종 답 ≡ L](`mc.probe.score` — 새 박스가 없으면 앞부분의 첫 답; L = gold 또는 parquet 다수결 `label`)을 마지막
     토큰에 → verl GRPO(같은 앞부분 K 개 = 같은 uid). 앞부분 무게는 **표집**에서만(`trainer.pfx_sampler`, 수정 25).
-    PFX_TRUNC: keep(도중 박스로 채점) · mask(32/32c, 학습에서 제외 — 묶음 통계·손실 분모·KL 밖).
-    PFX_FORK(ch|hsd|chshuf|chdir, 수정 28/28e/45): 섞인 묶음의 결과 adv 를 내부 대조 PMI 로 재배분(곱).
-    PFX_BREAK_W=w(수정 43): 맞은 첫 답을 뒤집어 실패한 행의 결과 adv × w(수정 18 «맞은 첫 답: 망침만 벌» — 어느 말에 몰릴지는 CH).
-    PFX_DISTILL=β(수정 51, `pfx_distill`): 틀린 첫 답 행에 «자기 풀이를 못 본 자기 자신» 증류 가산 크레딧.
-    PFX_REP=c(수정 43, `pfx_rep`): 같은 답 LOOP_RUN 번째 확인 뒤 말에만 −c 가산(끝낸·잘린 행 모두; PFX_REP_HARD=1 = 그 구간 결과
-    adv ≤ 0 · 총량 상한 없음, 수정 46). 계기 = 탐침과 같은 자 + 정보 묶음 수·고친 행 수."""
+    PFX_TRUNC: keep(도중 박스로 채점) · mask(32/32c, 학습에서 제외 — 묶음 통계·손실 분모·KL 밖) · zero(잘린 행 보상 0, 학습에 남김 — 10-22 GRPO 기준선 대조 전용; 28f 의 앞부분 판 실패와 별개).
+    곱(결과 adv 재배분): PFX_BREAK_W=w(43, 맞은 첫 답 뒤집은 실패 × w).
+    가산: PFX_DISTILL>0 은 선생님 켬 표지(PFX_OPSD_K 필요; 51 가산 증류 `pfx_distill`·55 위약은 11-19 삭제) · PFX_REP=c(43, `pfx_rep`, 같은 답 LOOP_RUN 번째 뒤 −c).
+    PFX_TEACHER_CTX=doubt|blind|route|routegold(수정 98, `tctx_mode`): OPSD 선생님이 학생 문맥에서 이어 읽음 — 모든 행 · 창 [k, n)(k = 열린 디스플레이를 학생이 닫은 뒤, `tctx_k`).
+    PFX_OPSD_NOCUT=1(11-06): 선생님 문맥 모드에서 잘린 행은 KL 창에서 뺀다 · PFX_OPSD_DIR=rev 는 손실 방향(`mc.ref_worker.opsd_kl`) · PFX_GUARD_ABS = 파괴 가드 절대 한계."""
     from mc.probe import per_problem, score  # noqa: PLC0415
     from mc.trainer import col, decode_active  # noqa: PLC0415
     if outcome_mode() != "group":
@@ -164,16 +177,15 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
                               "n_tok": n_tok[i], "trunc": n_tok[i] >= T, **score(pre[i], texts[i], ref)})
     r = [float(x["final_correct"]) for x in rows[""]]
     trunc = (os.environ.get("PFX_TRUNC") or "keep").strip().lower()
-    if trunc not in ("keep", "mask"):
-        raise ValueError(f"[MC] PFX_TRUNC={trunc!r} — keep|mask (zero 28f · loop 42 는 실패로 삭제)")
+    if trunc not in ("keep", "mask", "zero"):
+        raise ValueError(f"[MC] PFX_TRUNC={trunc!r} — keep|mask|zero (loop 42 는 실패로 삭제; zero = 10-22 표준 verl·RLRT GRPO 대조)")
     cut = [i for i in range(B) if rows[""][i]["trunc"]]   # 상한에서 잘림 = 응답을 끝내지 못함
+    if trunc == "zero":      # 10-22: 표준 verl 처럼 잘린 답 = 보상 0(10-24 PFX_TRUNC_R<0 이면 그 벌) — 묶음 통계·손실에 그대로 남는다(drop 아님)
+        r = [_f("PFX_TRUNC_R", 0.0) if i in cut else x for i, x in enumerate(r)]
     drop = cut if trunc == "mask" else []
     if drop:                # 수정 32/32c(DAPO overlong filtering): 잘린 행 = 고유 uid(GRPO 묶음 통계 밖) · adv 0 · 손실 마스크 0
         nt["uid"] = np.array([f"{u}#cut{i}" if i in drop else str(u) for i, u in enumerate(nt["uid"])], dtype=object)
-    tlr = [[0.0] * int(T) for _ in range(B)]
-    for i in range(B):
-        if n_tok[i] > 0:
-            tlr[i][n_tok[i] - 1] = r[i]
+    tlr = [[r[i] if t == n_tok[i] - 1 else 0.0 for t in range(int(T))] for i in range(B)]   # 마지막 말에만 결과
     groups = {u: {r[i] for i in ix} for u, ix in _groups(nt).items() if ix[0] not in drop}
     nw = float(sum(x["cls"] == "wrong" for x in rows[""]))
     tel = {"pfx_wrong_rows": nw, "pfx_right_rows": float(sum(x["cls"] == "right" for x in rows[""])), "pfx_r": sum(r) / max(1, B),
@@ -188,38 +200,65 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
             if not (key and name in ("tokens", "trunc")):
                 tel[f"{key}pfx_{name}"] = (sum(per.values()) / len(per)) if per else float("nan")
     credit: dict = {}
-    if (c := _f("PFX_REP", 0.0)) > 0:        # 수정 43 쓸데없는 반복 확인에만 작은 벌(가산 — CH-Fork 곱 뒤)
-        if (hd := os.environ.get("PFX_REP_HARD", "")) not in ("", "1"):
-            raise ValueError(f"[MC] PFX_REP_HARD={hd!r} — 미설정 또는 1(계보 `_rp<c>h` 와 동작이 어긋나지 않게)")
-        tel.update(pfx_rep(tok, data, texts, n_tok, c, credit, drop, hard=hd == "1"))
-    fork = (os.environ.get("PFX_FORK") or "").strip().lower()
-    if fork:                                  # 수정 28 CH-Fork · HSD 절제 · chshuf 위약
-        tel.update(pfx_fork(trainer, tok, data, nt, pre, texts, r, n_tok, L, step, fork))
-        print(f"[MC][FORK] step={step} mode={fork} rows={int(tel['fork_rows'])} succ={int(tel['fork_rows_succ'])} "
-              f"oom={int(tel['fork_oom'])} bank={int(tel['fork_bank'])} moved={tel['fork_moved']:.3f} top5={tel['fork_top5_share']:.3f} w_front16={tel['fork_w_front16']:.3f} "
-              f"w_max={tel['fork_w_max']:.3f} score_succ={tel['fork_score_succ']:.3f} "
-              f"score_fail={tel['fork_score_fail']:.3f}", flush=True)
-    if (beta := _f("PFX_DISTILL", 0.0)) > 0:   # 수정 51: 자기 풀이를 못 본 자기 자신으로부터의 문맥 증류(가산)
-        tel.update(pfx_distill(trainer, tok, data, nt, pre, texts, rows[""], n_tok, drop, beta))
-        print(f"[MC][DS] step={step} rows={int(tel['ds_rows'])} oom={int(tel['ds_oom'])} "
-              f"neg={tel['ds_neg_frac']:.3f} d_mean={tel['ds_d_mean']:.3f} tok_absmax={tel['ds_tok_absmax']:.2f}", flush=True)
-    if (bw := _f("PFX_BREAK_W", 1.0)) != 1.0:   # 수정 43: 맞은 첫 답을 뒤집어 실패 = 결과 벌 × bw(CH 가중 뒤 곱)
+    if (c := _f("PFX_REP", 0.0)) > 0:        # 수정 43 쓸데없는 반복 확인에만 작은 벌(가산)
+        tel.update(pfx_rep(loop_points(tok, data, texts, n_tok), n_tok, c, credit, drop))
+    beta, K, tc = _f("PFX_DISTILL", 0.0), int(_f("PFX_OPSD_K", 0)), tctx_mode()   # PFX_FORK(자체 비교군 rlsd|rlrt|sdpo, CH)는 지운 손잡이(11-03 공개 코드로, 11-19 DELETED_KNOBS)
+    if K < 0 or (K and beta <= 0) or (beta > 0 and not K) or (tc and K <= 0) or (os.environ.get("PFX_OPSD_SHUF") == "1" and K <= 0):
+        raise ValueError("[MC] PFX_OPSD_K(수정 93) ≥ 0 · PFX_DISTILL>0 과 함께(가산 증류 단독은 11-19 삭제) — PFX_TEACHER_CTX(수정 98)는 PFX_OPSD_K>0·PFX_DISTILL>0 필요 — PFX_OPSD_SHUF=1 은 PFX_OPSD_K>0 필요")
+    if (os.environ.get("PFX_OPSD_DIR") or "fwd") not in ("fwd", "rev") or (os.environ.get("PFX_OPSD_DIR") == "rev" and not K) or (os.environ.get("PFX_OPSD_NOCUT") == "1" and not tc):
+        raise ValueError("[MC] PFX_OPSD_DIR=fwd|rev(rev 는 PFX_OPSD_K>0 필요) · PFX_OPSD_NOCUT=1 은 PFX_TEACHER_CTX 필요(11-06 절제 손잡이, 무효 레버 금지)")
+    heads, rb = None, {}
+    if tc:      # 수정 98: 선생님 = 학생이 쓴 문맥(doubt: 프롬프트 + 앞부분 + 의심 한 줄) 또는 문제만(blind) — 모든 행 · 창 [k, n)(gold 선택 없음, 잘린 행 포함)
+        probs = col(nt, "problem")
+        route = col(nt, "route_blind") if tc == "route" else [x["cls"] == "wrong" for x in rows[""]] if tc == "routegold" else [tc == "blind"] * B   # routegold: 라벨 기준 틀린 첫 답이면 blind
+        nocut = set(cut) if os.environ.get("PFX_OPSD_NOCUT") == "1" else set()   # 11-06 절제: 잘린 행(상한에서 끊긴 이어쓰기)은 선생님 KL 밖 — 길이 폭주 원인 시험
+        sd = [i for i in range(B) if rows[""][i]["cls"] != "none" and n_tok[i] >= TCTX_MIN and i not in nocut]
+        tel["opsd_cut_skipped"] = float(len(nocut))
+        rb = {i: bool(route[i]) for i in sd}
+        heads = {}
+        for i in sd:                           # (머리 ids, 창 시작 k, 선생님이 읽기 시작하는 말) — doubt: 머리에 y[:k] + 의심 줄을 얹고 y[k:] 를 읽음 · blind: 문제만, y[0:] 를 읽되 창만 [k, n)
+            k = tctx_k(tok, y := [int(x) for x in data.batch["responses"][i, :n_tok[i]]])
+            heads[i] = (fork_head(tok, probs[i] + os.environ.get("PFX_BLIND_NOTE", "").replace("{G}", str(gold[i])), ""), k, 0) if rb[i] else (fork_head(tok, probs[i], pre[i]), k, 0) if tc == "same" else (fork_head(tok, probs[i], pre[i]) + y[:k] + tok.encode(DOUBT.lstrip("\n") if tok.decode(y[:k]).endswith("\n\n") else DOUBT, add_special_tokens=False), k, k)
+    else:
+        sd = ds_rows(rows[""], n_tok, drop, ("wrong",)) if beta > 0 else []   # 수정 97: 학생 틀린 첫 답 행
+    lam, dec = teacher_lam(step), _f("PFX_OPSD_DECAY", 0.0)   # 11-16 선형 감쇠 — 0 이면 선생님 전방 계산도 생략
+    lam = float(lam > 0) if os.environ.get("PFX_MIX") == "1" else lam   # a227 PFX_MIX: kept rows get weight 1, the row mix carries the decay
+    if dec < 0 or (dec and not K) or (os.environ.get("PFX_MIX") == "1" and dec <= 0) or (rlsd := os.environ.get("PFX_RLSD") == "1") and (not tc or os.environ.get("PFX_OPSD_DIR") == "rev" or os.environ.get("PFX_OPSD_SHUF") == "1"):
+        raise ValueError("[MC] PFX_OPSD_DECAY(11-16) ≥ 0 · PFX_OPSD_K>0 필요(PFX_MIX=1 은 DECAY>0 필요) —PFX_RLSD=1(a223)은 PFX_TEACHER_CTX 필요 · OPSD_DIR=rev/OPSD_SHUF 와 안 섞음")
+    bl, tried = blind_scores(trainer, tok, data, nt, pre, texts, sd, n_tok, heads, 0 if rlsd else K) if sd and lam > 0 else ({}, set())
+    if K and lam <= 0:
+        print(f"[MC][OPSD] step={step} lam=0 (teacher off)", flush=True)
+    elif rlsd:                                   # a223 RLSD 판: 상위 K KL 대신 선생님 표집 말 log p(`rlsd_lp`)와 창 λ(`rlsd_mask`)를 싣고, 결과 adv 크기는 액터가 현재 log p 로 바꾼다(`mc.ref_worker.rlsd_adv`)
+        import torch  # noqa: PLC0415
+        ref = data.batch["responses"]
+        tl, m = torch.zeros(ref.shape), torch.zeros(ref.shape)
+        for i, (j0, j1, lp) in bl.items():
+            s = n_tok[i] - len(lp)                 # 트리 시작(응답 말 번호): blind 0
+            tl[i, j0:j1], m[i, j0:j1] = torch.as_tensor(lp[j0 - s:j1 - s], dtype=torch.float32), RLSD_LAM0 * lam
+        data.batch["rlsd_lp"], data.batch["rlsd_mask"] = tl.to(ref.device), m.to(ref.device)
+        tel.update(ds_rows=float(len(bl)), ds_oom=float(len(tried - bl.keys())), rlsd_lam=RLSD_LAM0 * lam, rlsd_tokens=float((m > 0).sum()))
+    elif K:                                      # 수정 93 OPSD: 표집 말 크레딧 대신 상위 K 분포 맞춤(손실은 액터 워커, `mc.ref_worker.opsd_loss`)
+        tel.update(pfx_opsd(data, bl, len(tried - bl.keys()), n_tok, K, lam))
+        if trainer is not None:                # 보고 줄은 학습(update_actor) 뒤 `MCTrainer._update_actor` 가 찍는다(KL 계기가 그때 나온다)
+            trainer.mc_opsd = (int(tel["ds_rows"]), int(tel["opsd_tokens"]), *((tc, sum(rb[i] for i in bl), sum(not rb[i] for i in bl)) if tc else ()))
+    if (bw := _f("PFX_BREAK_W", 1.0)) != 1.0:   # 수정 43: 맞은 첫 답을 뒤집어 실패 = 결과 벌 × bw(곱) · 11-10: 잘린 행 제외(길이≠망침, zero 에서 잘림에만 ×2 가 걸렸다)
         pw = tel.setdefault("pfx_weights", {})
-        brk = [i for i in range(B) if rows[""][i]["cls"] == "right" and r[i] <= 0 and n_tok[i] > 0 and i not in drop]
-        for i in brk:
-            pw[i] = [bw * v for v in pw.get(i, [1.0] * n_tok[i])]
+        brk = [i for i in range(B) if rows[""][i]["cls"] == "right" and r[i] <= 0 and n_tok[i] > 0 and i not in cut]
+        pw.update({i: [bw * v for v in pw.get(i, [1.0] * n_tok[i])] for i in brk})
         tel["pfx_break_rows"] = float(len(brk))
     if trunc != "keep":             # 수정 36: 가드는 학습에 들어가는 행만(`pfx_guard`, 옛 키는 비교용으로 그대로)
         for key, rs in rows.items():
-            per = per_problem([x for i, x in enumerate(rs) if i not in drop])["break_right"]
+            per = per_problem([x for i, x in enumerate(rs) if i not in cut])["break_right"]   # 10-26: zero 에서도 잘린 행 제외(길이≠망침, 0929 H4c)
             tel[f"{key}pfx_break_right_live"] = sum(per.values()) / len(per) if per else float("nan")
-    if drop:                        # 빠진 행 adv 0(외톨이 묶음이라 CH·멈춤 크레딧 대상도 아니다)
+    if drop:                        # 잘린 행 adv 0(외톨이 묶음이라 곱 재배분 대상도 아니다) — 손실 마스크도 뺀다
         tel["pfx_weights"] = {**(tel.get("pfx_weights") or {}), **{i: [0.0] * n_tok[i] for i in drop}}
         tel["pfx_drop"] = drop
     print(f"[MC][PFX] step={step} informative={int(tel['pfx_informative_n'])}/{int(tel['pfx_groups'])} "
           f"fix_rows={int(tel['pfx_fix_rows'])} wrong_rows={int(nw)}/{B} cut={len(cut)} rep={int(tel.get('rep_rows', 0))} "
-          f"break={int(tel.get('pfx_break_rows', 0))}", flush=True)
+          f"break={int(tel.get('pfx_break_rows', 0))}" + (f" online={o['n']} first_acc={o['first_acc']:.3f} online_fallback={o['fallback']} s1_tok_med={o['s1_tok_med']}"
+          if (o := getattr(trainer, "mc_online", None)) else ""), flush=True)
     dump_pfx(step, nt, texts, r, [x["final_correct"] for x in rows["gold_"]], [x["trunc"] for x in rows[""]])
+    print(f"[MC][IDS] step={step} idx={','.join(str(i) for i in dict.fromkeys(col(nt, 'problem_idx')))}", flush=True)   # [A151] 스텝별 문제 순서(팔 간 대조)
     _log(step, spec, lbl, tel)
     return tlr, credit, tel
 
@@ -234,18 +273,15 @@ def dump_pfx(step, nt, texts, r, gold_ok, trunc) -> None:
     try:
         pid, pix, lab, fa = (col(nt, k) for k in ("pfx_id", "problem_idx", "label", "first_answer"))
         with open(Path(d) / "pfx_rollouts.jsonl", "a") as fh:
-            fh.writelines(json.dumps({"step": int(step), "uid": str(pid[i]), "problem_idx": int(pix[i]),
-                                      "label": str(lab[i]), "first_answer": str(fa[i]),
-                                      "text": texts[i], "r": r[i], "gold_correct": bool(gold_ok[i]),
-                                      "trunc": bool(trunc[i])},
+            fh.writelines(json.dumps({"step": int(step), "uid": str(pid[i]), "problem_idx": int(pix[i]), "label": str(lab[i]), "first_answer": str(fa[i]),
+                                      "text": texts[i], "r": r[i], "gold_correct": bool(gold_ok[i]), "trunc": bool(trunc[i])},
                                      ensure_ascii=False) + "\n" for i in range(len(texts)))
     except Exception as e:
         print(f"[MC] pfx_rollouts 기록 실패: {type(e).__name__}: {e}", flush=True)
 
 
 _LOG_KEYS = ("pfx_wrong_rows", "pfx_right_rows", "informative_groups", "pfx_informative_n", "pfx_fix_rows", "pfx_r",
-             "gold_pfx_acc", *(f"{g}pfx_{n}" for g in ("", "gold_") for n in ("reopen_wrong", "revise_wrong", "fix_wrong",
-                                                                             "reopen_right", "break_right")),
+             "gold_pfx_acc", *(f"{g}pfx_{n}" for g in ("", "gold_") for n in ("reopen_wrong", "revise_wrong", "fix_wrong", "reopen_right", "break_right")),
              "pfx_tokens", "pfx_trunc", "pfx_break_right_live")
 
 
@@ -254,30 +290,18 @@ def _log(step, spec: dict, lbl, tel: dict) -> None:
     body = " ".join(f"{k}={tel[k]:.4f}" for k in _LOG_KEYS if k in tel)
     print(f"[MC] step={step} term={spec['term']} label={lbl} om=group {body}", flush=True)
     HISTORY.append({"step": int(step), **{k: v for k, v in tel.items() if isinstance(v, (int, float))}})
-    why = stop_reason(HISTORY, "pfx")
-    if why:
+    if why := pfx_guard(HISTORY):   # 첫 답이 프롬프트에 고정이라 사행·파괴율 규칙은 없고 이 가드 하나뿐
         write_aborted(f"step={step} {why}")
         tel["abort"] = why
 
 
-FORK_CAP = 6000   #: 이웃 이어쓰기 글자 상한(선생님 트리 ≤ ~15k 토큰 — ref 1 forward 메모리; 갈림길은 이어쓰기 앞머리)
-FORK_NOTE = ("\n\n(For reference only: below is another continuation that was written from the same point of this "
-             "solution, right after the first final answer. It may or may not be right.)\n<<<\n{s}\n>>>")
-
-
-def fork_neighbor(text: str) -> str:
-    r"""선생님 문맥의 이웃 이어쓰기 — FORK_CAP 자 + `\boxed{…}` 안 답을 가림(수정 28b: s⁺ 의 정답 박스를 베끼는 공로 차단)."""
-    t = text[:FORK_CAP]
-    for _, a, b in reversed(boxed_spans(t)):
-        t = t[:a] + "\\boxed{...}" + t[b:]
-    return t
-
-
-def fork_head(tok, problem: str, prefix: str, neighbor: str | None) -> list[int]:
-    """선생님 문맥 ids = 문제(+ 중립 문구로 붙인 이웃 이어쓰기) 프롬프트 + 약속 앞부분 — CH-Fork·멈춤·관문 a48 공용."""
+def fork_head(tok, problem: str, prefix: str) -> list[int]:
+    """선생님 문맥 ids = 문제 프롬프트 + 약속 앞부분 — 눈 가린 나·선생님 문맥 모드·분석 스크립트 공용.
+    `MC_THINK=1`(11-06): 학생 앞부분은 "<think>\\n…" 으로 열리므로 그 여는 말이 없는 머리(눈 가린 "")에 붙여 같은 모드로 읽힌다."""
     from mc import context as ctx  # noqa: PLC0415
-    note = FORK_NOTE.format(s=fork_neighbor(neighbor)) if neighbor is not None else ""
-    return _enc(tok, ctx.turn1_prompt(tok, problem + note, "plain")) + tok.encode(prefix, add_special_tokens=False)
+    if ctx.think_on() and not prefix.startswith("<think>"):
+        prefix = ctx.THINK_OPEN + prefix
+    return _enc(tok, ctx.turn1_prompt(tok, problem, ctx.head_variant())) + tok.encode(prefix, add_special_tokens=False)
 
 
 def tree(head: list[int], resp: list[int]) -> tuple:
@@ -286,108 +310,92 @@ def tree(head: list[int], resp: list[int]) -> tuple:
 
 
 def _groups(nt) -> dict:
-    """uid → 행 번호들(수정 32c mask: 잘린 행은 고유 uid → 외톨이 묶음이라 CH 대조·이웃·멈춤 순위에서 빠진다)."""
+    """uid → 행 번호들(수정 32c mask: 잘린 행은 고유 uid → 외톨이 묶음이라 비교군 형제 선택에서 빠진다)."""
     g: dict = {}
     for i, u in enumerate(nt["uid"]):
         g.setdefault(str(u), []).append(i)
     return g
 
 
-def pfx_fork(trainer, tok, data, nt, pre, texts, r, n_tok, L, step, mode: str) -> dict:
-    r"""수정 28/28b CH-Fork — 섞인 묶음(같은 약속 앞부분 이어쓰기 중 성공·실패 모두)의 행마다 교차 적합 이웃(자기 제외)
-    s⁺·s⁻ 를 문제 뒤 **중립 문구**로 붙인 선생님 문맥(`fork_head`: 정답·판정 문구 없음, 이웃의 박스 답 가림)에서 동결 ref 로
-    응답 토큰별 log p. ch: CH_t = log p(·|s⁺) − log p(·|s⁻)(외톨이 성공·실패는 없는 쪽 = 문맥 없음) · hsd(절제):
-    log p(·|s⁺) − log p(·|없음) · chshuf = 같은 가중값을 섞은 위약 · chdir(수정 45) = ch 대조 + `credit.dir_weights`(방향 비례).
-    가중은 **누설 전 구간**[0,tL)(첫 새 답 진술 전 = 되짚기 말)에만(결과 방향, 구간 평균 1), 누설 뒤 1 → `pfx_weights`
-    (trainer.add_span_credit 가 결과 adv 에 곱한다). 외톨이(같은 쪽 형제 없음) 행은 데이터의 `succ_bank`·`fail_bank`(같은
-    앞부분의 base 거르기 이어쓰기, 수정 45)에서 그쪽 이웃을 빌린다 — 별도 rng 라 형제 뽑기 순서(HSD 짝 맞춤)는 그대로."""
-    from mc.trainer import col, ref_tree_score  # noqa: PLC0415
-    if mode not in ("ch", "hsd", "chshuf", "chdir"):
-        raise ValueError(f"[MC] PFX_FORK={mode!r} — ch|hsd|chshuf|chdir (anchor 는 28g 관문 실패로 삭제)")
-    probs, rng = col(nt, "problem"), random.Random(int(step))
-    ei = list(nt.get("extra_info", []))
-    bank = {k: [[str(x) for x in ((e or {}).get(k) if (e or {}).get(k) is not None else ())] for e in ei]
-            if ei and all(k in (e or {}) for e in ei) else None for k in ("succ_bank", "fail_bank")}   # parquet → numpy 배열
-    trees, owner, n_bank = [], [], 0
-    for ix in _groups(nt).values():
-        S, F = [i for i in ix if r[i] > 0], [i for i in ix if r[i] <= 0]
-        for i in (ix if S and F else []):
-            sp, sf = [j for j in S if j != i], [j for j in F if j != i]
-            jp, jf = (rng.choice(sp) if sp else None), (rng.choice(sf) if sf else None)   # 두 팔 같은 뽑기
-            br = random.Random(int(step) * 7919 + i)
-            tp, tf = (texts[j] if j is not None else (br.choice(bank[k][i]) if bank[k] and bank[k][i] else None)
-                      for j, k in ((jp, "succ_bank"), (jf, "fail_bank")))
-            ctxs = (tp, None) if mode == "hsd" else (tp, tf)
-            if n_tok[i] < 1 or ctxs[0] == ctxs[1] or (mode == "hsd" and tp is None):
-                continue
-            n_bank += (jp is None and tp is not None) + (mode != "hsd" and jf is None and tf is not None)
-            resp = [int(t) for t in data.batch["responses"][i, :n_tok[i]]]
-            trees += [tree(fork_head(tok, probs[i], pre[i], c), resp) for c in ctxs]
-            fin = boxed_answer(pre[i] + texts[i]) or ""
-            owner.append((i, char_to_tok(tok, resp, leak_point(texts[i], (L[i], fin)))))
-    lps = ref_tree_score(trainer, trees, per_token=True) if trees else []
-    w, oom, moved, top, n_s, zs = {}, 0, [], [], 0, {True: [], False: []}
-    for k, (i, tl) in enumerate(owner):
-        a, b = lps[2 * k], lps[2 * k + 1]
-        if a is None or b is None:
-            oom += 1
-            continue
-        tl = min(tl, len(a))
-        sc = [a[t] - b[t] for t in range(tl)]
-        if sc:
-            zs[r[i] > 0].append(sum(sc) / len(sc))
-        zf = (dir_weights if mode == "chdir" else fork_weights)(sc, 1.0 if r[i] > 0 else -1.0)
-        if mode.endswith("shuf"):            # 위약(수정 28e): 같은 가중값을 구간 안에서 섞음 — 크기 분포 유지, 토큰 정렬 파괴
-            random.Random(int(step) * 100003 + i).shuffle(zf)
-        w[i] = zf + [1.0] * (len(a) - tl)
-        moved.append(sum(abs(v - 1.0) for v in w[i]) / max(1, len(w[i])))
-        if zf:                                # 구간 안 상위 5% 말이 가진 몫(균등 = .05) — 신호가 실제로 몰리는가
-            top.append(sum(sorted(zf)[-max(1, len(zf) // 20):]) / sum(zf))
-        n_s += r[i] > 0
-    front = [sum(v[:16]) / len(v[:16]) for v in w.values()]
-    return {"pfx_weights": w, "fork_mode": mode, "fork_rows": float(len(w)), "fork_rows_succ": float(n_s),
-            "fork_oom": float(oom), "fork_bank": float(n_bank), "fork_moved": sum(moved) / len(moved) if moved else float("nan"),
-            "fork_top5_share": sum(top) / len(top) if top else float("nan"),
-            "fork_w_front16": sum(front) / len(front) if front else float("nan"),
-            "fork_w_max": sum(max(v) for v in w.values()) / len(w) if w else float("nan"),
-            **{f"fork_score_{n}": sum(v) / len(v) if v else float("nan") for n, v in (("succ", zs[True]), ("fail", zs[False]))}}
+# ── 수정 98 PFX_TEACHER_CTX ────────────────────────────────────────────────────
+DOUBT = "\n\nHmm, I'm not confident in this answer. Let me find the mistake.\n\n"   #: doubt 선생님 문맥 끝(앞부분 뒤) — 학생 이어쓰기가 시작하는 자리 바로 앞
+TCTX_MIN = 1   #: 이어쓰기가 이보다 짧은 행은 선생님 채점에서 뺀다(k 뒤 말이 ≥ 1 개 남으므로 사실상 모든 행)
 
 
-DS_FRONT, DS_CLIP = 16, 2.0   #: 수정 51 — 앞 말 보호(«Wait, let me…» 구조 인공물) · d_t 자르기
+def tctx_k(tok, y: list[int]) -> int:
+    r"""창 시작 k(이어쓰기 말 수) — 앞 8 말 중 decode(y[:t]) 가 «\n\n» 을 처음 품는 t, 없으면 «$»(열린 디스플레이를 학생이 닫는 곳)를 처음 품는 t, 없으면 0. 끝 말(EOS) 하나는 항상 남긴다."""
+    ds = [tok.decode(y[:t]) for t in range(1, min(8, len(y)) + 1)]
+    return min(next((t for t, d in enumerate(ds, 1) if "\n\n" in d), next((t for t, d in enumerate(ds, 1) if "$" in d), 0)), max(len(y) - 1, 0))
 
 
-def pfx_distill(trainer, tok, data, nt, pre, texts, rows, n_tok, drop, beta: float) -> dict:
-    r"""수정 51 문맥 증류(단순판) — **틀린 첫 답** 행의 이어쓰기 말 [DS_FRONT, 끝)(끝 = 마지막 박스 끝·반복 시작 중 앞)에
-    말당 가산 크레딧 β·clip(d_t, ±DS_CLIP), d_t = log π_ref(y_t | 문제 + FACT_TMPL(X)) − log π_old(y_t | 문제 + 앞부분)
-    (말 단위 역-KL 온폴리시 증류 — 수정 52: 51b 의 행 총량 고정(128/n)은 긴 행에서 몫이 결과 질량의 0.3–1% 로 꺼져 뺐다).
-    선생님 = 자기 풀이를 못 본 얼린 자기 자신 → 풀이에 끌려간 말은 벌, 새로 푸는 말은 칭찬(정박 해소의 단일 패스 내재화).
-    말당 ≤ β·DS_CLIP. E[d_t] = −KL ≤ 0 이라 평균 음수는 구조적. 결과 부호와 무관해 모든 묶음(만장일치 포함)에 닿는다.
-    `compute_advantage` 훅 안에서 불리므로 `old_log_probs` 가 이미 있다(verl: reward → old_log_prob → ref → advantage)."""
+def tctx_mode() -> str:
+    """`PFX_TEACHER_CTX` = doubt|blind|route|routegold|same(비면 꺼짐 = 원판 OPSD; same = 학생 문맥 그대로·쪽지 없음, 통제군). route 는 행의 `route_blind` 가 참이면 blind, 아니면 doubt; routegold 는 라벨 기준 틀린 첫 답이면 blind."""
+    m = (os.environ.get("PFX_TEACHER_CTX") or "").strip().lower()
+    if m not in ("", "doubt", "blind", "route", "routegold", "same"):
+        raise ValueError(f"[MC] PFX_TEACHER_CTX={m!r} — doubt|blind|route|routegold|same")
+    return m
+
+
+DS_FRONT = 16   #: 수정 51 — 앞 말 보호(«Wait, let me…» 구조 인공물)
+
+
+def ds_rows(rows, n_tok, drop, cls) -> list[int]:
+    """눈 가린 나가 채점할 수 있는 행 — 첫 답 부류 cls · 학습에 남음 · 앞 DS_FRONT 말보다 긺."""
+    return [i for i, x in enumerate(rows) if x["cls"] in cls and i not in drop and n_tok[i] > DS_FRONT]
+
+
+def ds_span(tok, texts, data, n_tok, i) -> tuple[int, int]:
+    """눈 가린 나·곱 재가중이 채점하는 이어쓰기 구간 [DS_FRONT, j1) — j1 = 마지막 박스 끝·반복 시작(`loop_char`) 중 앞(응답 말 번호)."""
+    t, resp = texts[i], [int(x) for x in data.batch["responses"][i, :n_tok[i]]]
+    sp, e = boxed_spans(t), loop_char(t)
+    return DS_FRONT, min(n_tok[i], char_to_tok(tok, resp, min(sp[-1][2] if sp else len(t), e if e is not None else len(t))))
+
+
+def blind_scores(trainer, tok, data, nt, pre, texts, idx, n_tok, heads: dict | None = None, topk: int = 0) -> tuple[dict, set]:
+    r"""눈 가린 나(수정 51) 채점 — 행 i → (j0, j1, log π_ref(y_t | 문제 + FACT_TMPL(X)) 말 목록; 수정 74 policy 는 11-19 삭제), X = 앞부분의 답.
+    `heads`(수정 98) = 행 → (선생님 문맥 ids, 창 시작 k, 읽기 시작 r0)(기본 머리 대신; 그 행은 y[r0:] 를 읽고 창은 [k, n)). `topk`(수정 93) > 0 이면 목록 대신 (ids[m, K] int, log p[m, K]) — 트리 시작(응답 말 n−m)부터.
+    둘째 값 = 요청한 행(oom 계기)."""
     from mc import context as ctx  # noqa: PLC0415
     from mc.trainer import col, ref_tree_score  # noqa: PLC0415
-    probs, olp = col(nt, "problem"), data.batch["old_log_probs"]
-    spans, trees = [], []
-    for i, t in enumerate(texts):
-        if rows[i]["cls"] != "wrong" or i in drop or n_tok[i] <= DS_FRONT:
-            continue
-        resp = [int(x) for x in data.batch["responses"][i, :n_tok[i]]]
-        sp, e = boxed_spans(t), loop_char(t)
-        j1 = min(n_tok[i], char_to_tok(tok, resp, min(sp[-1][2] if sp else len(t), e if e is not None else len(t))))
-        if j1 - DS_FRONT >= 1:
-            spans.append((i, j1))
-            trees.append(tree(fork_head(tok, probs[i] + ctx.FACT_TMPL.format(answer=boxed_answer(pre[i]) or ""), "", None), resp))
-    lps = ref_tree_score(trainer, trees, per_token=True) if trees else []
-    out, ds = {}, []
-    for (i, j1), lp in zip(spans, lps):
-        if lp is None:
-            continue
-        d = [max(-DS_CLIP, min(DS_CLIP, lp[t] - float(olp[i, t]))) for t in range(DS_FRONT, j1)]
-        out[i] = (DS_FRONT, [beta * v for v in d])
-        ds += d
-    return {"ds_credit": out, "ds_rows": float(len(out)), "ds_oom": float(len(spans) - len(out)),
-            "ds_neg_frac": sum(v < 0 for v in ds) / len(ds) if ds else float("nan"),
-            "ds_d_mean": sum(ds) / len(ds) if ds else float("nan"),
-            "ds_tok_absmax": max((abs(v) for _, vals in out.values() for v in vals), default=0.0)}
+    probs, spans, trees = col(nt, "problem"), [], []
+    for i in idx:
+        h, k, r0 = heads[i] if heads else (None, 0, 0)
+        j0, j1 = (k, n_tok[i]) if h else ds_span(tok, texts, data, n_tok, i)
+        if j1 - j0 >= 1:
+            spans.append((i, j0, j1))
+            trees.append(tree(h or fork_head(tok, probs[i] + ctx.FACT_TMPL.format(answer=boxed_answer(pre[i]) or ""), ""), [int(x) for x in data.batch["responses"][i, :n_tok[i]]][r0:]))
+    lps = ref_tree_score(trainer, trees, per_token=True, **({"topk": topk} if topk else {})) if trees else []
+    return {i: (j0, j1, lp) for (i, j0, j1), lp in zip(spans, lps) if lp is not None}, {x[0] for x in spans}
+
+
+def pfx_opsd(data, bl: dict, n_oom: int, n_tok, K: int, lam: float = 1.0) -> dict:
+    r"""수정 93 OPSD(On-Policy Self-Distillation, arXiv 2601.18734) — 옛 `pfx_distill`(11-19 삭제)과 같은 행·창·선생님(눈 가린 나, 정답 쪽지 없음)이되 표집한 말 하나의
+    크레딧(c_t) 대신 말마다 선생님 상위 K 분포를 배치에 싣는다: `opsd_ids` [B, T, K] int32 · `opsd_lp` [B, T, K] fp16(선생님 log p) · `opsd_mask` [B, T]
+    (창 안 1). 손실 λ·Σ_창 KL(p̂_T‖p_S)/(응답 말 수)는 액터 워커가 더한다(`mc.ref_worker.opsd_loss`). 결과 GRPO adv 는 그대로 — 가산 크레딧 없음."""
+    import torch  # noqa: PLC0415
+    ref = data.batch["responses"]
+    B, T = ref.shape
+    ids, lp, m = torch.zeros(B, T, K, dtype=torch.int32), torch.zeros(B, T, K, dtype=torch.float16), torch.zeros(B, T)
+    for i, (j0, j1, (ti, tl)) in bl.items():
+        s, q = n_tok[i] - len(ti), random.Random(1009 * i + j1 - j0).sample(range(j1 - j0), j1 - j0) if os.environ.get("PFX_OPSD_SHUF") == "1" else list(range(j1 - j0))   # s = 트리 시작(응답 말 번호): 0(원판·blind·same)/k(doubt) · q = 위약(PFX_OPSD_SHUF=1): 행 창 안 선생님 (ids, logp) 쌍을 말 자리끼리 섞음
+        ids[i, j0:j1], lp[i, j0:j1], m[i, j0:j1] = ti[j0 - s:j1 - s][q].int(), tl[j0 - s:j1 - s][q].half(), lam
+    data.batch["opsd_ids"], data.batch["opsd_lp"], data.batch["opsd_mask"] = ids.to(ref.device), lp.to(ref.device), m.to(ref.device)
+    if os.environ.get("PFX_OPSD_DIR") == "rev":   # 11-06: 역 KL 의 선생님 나머지 칸 log(1 − Σ_K p) 를 fp32 로(fp16 lp 로 빼면 잡음, Opus 검토)
+        rest = torch.zeros(B, T)
+        for i, (j0, j1, (ti, tl)) in bl.items():
+            s = n_tok[i] - len(ti)
+            q = random.Random(1009 * i + j1 - j0).sample(range(j1 - j0), j1 - j0) if os.environ.get("PFX_OPSD_SHUF") == "1" else list(range(j1 - j0))   # 위약과 같은 섞기(ids·lp 와 짝 유지)
+            rest[i, j0:j1] = torch.log1p(-torch.logsumexp(tl[j0 - s:j1 - s].float(), -1).exp().clamp(max=1 - 1e-6))[q]
+        data.batch["opsd_rest"] = rest.to(ref.device)
+    return {"ds_rows": float(len(bl)), "ds_oom": float(n_oom), "opsd_tokens": float((m > 0).sum()), "opsd_lam": lam}
+
+
+RLSD_LAM0 = 0.5   #: a223 — 공개 RLSD 팔 rlsd_lambda_init(a153_pub_train.sh rlsd; ε_w .2 는 `mc.ref_worker.RLSD_EPS`)
+
+
+def same_ans(a: str, b: str) -> bool:
+    """답 동치(글자 같음 또는 수학 동치) — 반복(`loop_char`)·분석 스크립트 공용."""
+    return a.strip() == b.strip() or bool(grade_answer(a, b))
 
 
 LOOP_RUN = 3   #: 수정 42/43 — 같은 답(동치) 박스 연속 3번 = 쓸데없는 확인 시작(평가 «같은 답 3번 멈춤» 모의: 손실 ≈0, 0929)
@@ -398,29 +406,24 @@ def loop_char(text: str) -> int | None:
     """같은 답(동치) 박스가 연속 LOOP_RUN 번째로 닫힌 글자 뒤(없으면 None) — 그 뒤 말 = 쓸데없는 반복 확인."""
     run, prev = 0, None
     for a, _, e in boxed_spans(text):
-        run = run + 1 if prev is not None and (a.strip() == prev.strip() or grade_answer(a, prev)) else 1
+        run = run + 1 if prev is not None and same_ans(a, prev) else 1
         if run >= LOOP_RUN:
             return e
         prev = a
     return None
 
 
-def pfx_rep(tok, data, texts, n_tok, c: float, credit: dict, drop: list, hard: bool = False) -> dict:
-    r"""수정 43 — 이어쓰기마다 `loop_char` 뒤 토큰에만 −c 가산(끝낸 행·잘린 행 모두: 잘린 행이 벌을 피하는 구멍(H4c 실패 원인)을
-    막고, 행 전체 벌(L 실패 원인) 대신 반복 구간만). 잘린(drop) 행은 결과 adv 0 이지만 그 구간은 손실에 남긴다(`pfx_keep_from`).
-    hard(수정 46, `PFX_REP_HARD=1`): 반복 구간의 결과 adv 를 ≤ 0 으로 막고(`rep_clamp` — 정답으로 끝난 반복이 꼬리까지 칭찬받던
-    구멍) 총량 상한 없이 말당 −c(긴 반복일수록 말당 벌이 작아지던 구멍). 행 전체가 아니라 반복 구간만이라 수정 42 L 과 다르다."""
-    keep_from, share = {}, []
-    for i, t in enumerate(texts):
-        if n_tok[i] < 1 or (e := loop_char(t)) is None:
-            continue
-        j0 = char_to_tok(tok, [int(x) for x in data.batch["responses"][i, :n_tok[i]]], e)
-        if j0 >= n_tok[i]:
-            continue
+def loop_points(tok, data, texts, n_tok) -> dict:
+    """행 → `loop_char` 자리의 말 번호(행 끝 전만) — 반복 벌(`pfx_rep`)의 자리."""
+    return {i: j for i, t in enumerate(texts) if n_tok[i] > 0 and (e := loop_char(t)) is not None
+            and (j := char_to_tok(tok, [int(x) for x in data.batch["responses"][i, :n_tok[i]]], e)) < n_tok[i]}
+
+
+def pfx_rep(lp: dict, n_tok, c: float, credit: dict, drop: list) -> dict:
+    r"""수정 43 — 이어쓰기마다 반복 자리(`loop_points`) 뒤 토큰에만 −c 가산(끝낸 행·잘린 행 모두: 잘린 행이 벌을 피하는 구멍(H4c 실패 원인)을
+    막고, 행 전체 벌(L 실패 원인) 대신 반복 구간만). 잘린(drop) 행은 결과 adv 0 이지만 그 구간은 손실에 남긴다(`pfx_keep_from`)."""
+    for i, j0 in lp.items():
         credit[i] = (j0, [-c] * (n_tok[i] - j0))
-        share.append((n_tok[i] - j0) / n_tok[i])
-        if i in drop:
-            keep_from[i] = j0
-    return {"credit_cap": 0.0 if hard else REP_CAP, "pfx_keep_from": keep_from, "rep_rows": float(len(share)),
-            **({"rep_clamp": {i: j0 for i, (j0, _) in credit.items()}} if hard else {}),
+    share = [(n_tok[i] - j0) / n_tok[i] for i, j0 in lp.items()]
+    return {"credit_cap": REP_CAP, "pfx_keep_from": {i: j0 for i, j0 in lp.items() if i in drop}, "rep_rows": float(len(lp)),
             "rep_tail_share": sum(share) / len(share) if share else float("nan")}

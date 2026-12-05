@@ -2,8 +2,7 @@ r"""채점 — `\boxed` 추출 · math_verify 채점 · 답 동치. mc/ 의 단�
 
 `src/training/math_meta.py` 의 채점부를 그대로 옮겼다(0916 수리 포함): 맨 gold 에서
 `parse` 가 빈 결과를 내 정답을 0 으로 만들던 거짓음성(566/6400)을 gold 래핑 + pred 재래핑 +
-표기 정규화 세 단계로 막는다(의미 휴리스틱은 넣지 않는다).
-`tests/mc/test_grade_parity.py` 가 실측 2,000행에서 구 채점기와 100% 일치를 고정한다.
+표기 정규화 세 단계로 막는다(의미 휴리스틱은 넣지 않는다). 회귀 케이스 = tests/mc/test_grade.py.
 """
 from __future__ import annotations
 
