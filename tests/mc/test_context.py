@@ -23,13 +23,9 @@ class FakeTok:
         return "".join(f"<|{m['role']}|>{m['content']}" for m in msgs) + "<|assistant|>"
 
 
-@pytest.fixture
-def tok():
-    return FakeTok()
-
-
-def test_turn1_prompt_byte_identical_to_math_opt(tok):
+def test_turn1_prompt_byte_identical_to_math_opt():
     from src.metacot.math_meta_prompt import render_generation_prompt
+    tok = FakeTok()
     for p in PROBLEMS:
         assert ctx.turn1_prompt(tok, p) == render_generation_prompt(tok, "math_opt", p)
 
@@ -58,3 +54,43 @@ def test_prompt_variant_knob_drives_every_consumer(monkeypatch):
     monkeypatch.setenv("PROMPT_VARIANT", "nope")
     with pytest.raises(ValueError):
         ctx.default_variant()
+
+
+def test_plain_user_variant_puts_the_instruction_in_the_user_turn(monkeypatch):
+    """Gemma 4 (a138): system 턴 없이 [user: 문제 + 빈 줄 + plain 지시] — Qwen `plain` 배치는 그대로, 머리(head_variant)도 따라간다."""
+    m = ctx.build_math_prompt("  q ", "plain_user")
+    assert m == [{"role": "user", "content": "q\n\n" + ctx.SOLVE_MATH_PLAIN}]
+    assert ctx.build_math_prompt("q", "plain")[0] == {"role": "system", "content": ctx.SOLVE_MATH_PLAIN}
+    monkeypatch.setenv("PROMPT_VARIANT", "plain_user")
+    assert ctx.default_variant() == "plain_user" and ctx.head_variant() == "plain_user"
+    assert ctx.build_math_prompt("q") == m[:1] and ctx.build_math_prompt("q")[0]["content"].endswith(ctx.MATH_CLOSING)
+    monkeypatch.setenv("PROMPT_VARIANT", "plain")
+    assert ctx.head_variant() == "plain"
+    monkeypatch.delenv("PROMPT_VARIANT")
+    assert ctx.head_variant() == "plain"                       # 옛 하드코딩 "plain" 과 같다
+
+
+Q17 = "/hdd_data/seungpil/scratch/models/Qwen3-1.7B"
+
+
+@pytest.mark.skipif(not __import__("os").path.isdir(Q17), reason="Qwen3-1.7B tokenizer missing")
+def test_mc_think_switch_real_qwen3_tokenizer(monkeypatch):
+    """11-06 MC_THINK: 미설정 → 빈 생각 블록(옛 판 그대로) · 1 → 없음 · 눈 가린 선생님 머리(fork_head "")만 여는 말을 얻는다."""
+    from transformers import AutoTokenizer
+
+    from mc.train_hook import fork_head
+    tok = AutoTokenizer.from_pretrained(Q17)
+    monkeypatch.setenv("PROMPT_VARIANT", "plain")
+    monkeypatch.delenv("MC_THINK", raising=False)
+    off = ctx.turn1_prompt(tok, "What is 1+1?")
+    assert off.endswith("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert fork_head(tok, "What is 1+1?", "") == tok.encode(off, add_special_tokens=False)
+    monkeypatch.setenv("MC_THINK", "1")
+    on = ctx.turn1_prompt(tok, "What is 1+1?")
+    assert on.endswith("<|im_start|>assistant\n") and "</think>" not in on and on == off[:-len("<think>\n\n</think>\n\n")]
+    head = tok.encode(on, add_special_tokens=False)
+    assert fork_head(tok, "What is 1+1?", "") == head + [151667, 198]                             # "<think>\n"
+    assert fork_head(tok, "What is 1+1?", "<think>\nx") == head + tok.encode("<think>\nx", add_special_tokens=False)
+    monkeypatch.setenv("MC_THINK", "yes")
+    with pytest.raises(ValueError):
+        ctx.think_on()

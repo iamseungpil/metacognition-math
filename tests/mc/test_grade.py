@@ -33,11 +33,8 @@ def test_pinned(pred, gold, want):
     assert G.grade_math(pred, gold) is want
 
 
-def test_selftest_passes():
+def test_selftest_passes_and_never_raises():
     G.selftest()
-
-
-def test_never_raises():
     for pred, gold in [(None, None), ("", ""), ("\\boxed{", "1"), ("\\frac{", "\\frac{")]:
         assert G.grade_math(pred, gold) in (True, False)
 
@@ -58,14 +55,11 @@ def test_boxed_extraction():
     assert G.boxed_answer(r"\boxed{\frac{1}{2}}") == r"\frac{1}{2}"   # 중괄호 균형
 
 
-def test_answers_equivalent():
+def test_answers_equivalent_and_loose():
     assert G.answers_equivalent("7", "7.0")
     assert G.answers_equivalent("0.5", r"\frac{1}{2}")
     assert not G.answers_equivalent("3", "5")
     assert not G.answers_equivalent("", "3")
-
-
-def test_answers_equivalent_loose():
     assert G.answers_equivalent_loose(r"0 \text{ and } -3", r"\{-3, 0\}")
     assert G.answers_equivalent_loose("2 and 3", r"\{3, 2\}")
     assert not G.answers_equivalent_loose("3", "5")

@@ -1,0 +1,32 @@
+# Lessons (read at session start; add one line after each user correction)
+
+- Before scaling a method to a new model, probe the behaviour it needs (text after the first \boxed) and report mismatches at once (11-06).
+- Killed queue jobs requeue: move the json out after kill (11-19).
+- Never edit a running shell script; write a new file (a220b instead of editing a220) (10-xx).
+- Check what the gain is made of before designing fixes: RLBT's test gain is mostly first-attempt accuracy, not fixing (11-21).
+- Before naming a cause, search RESULTS_cd9.md for runs that already tested it and compare all runs' trajectories (online, B-U/U16/B0P20, Cont-GRPO, RLRT) (11-21).
+- Before archiving files or killing waiters, check the ledger for prepared-not-started pipelines (a211/a212 were killed and archived by a reference scan, 11-21). Read todo + ledger before saying "not prepared".
+- Never `pkill -f`/`pgrep -f` with a pattern that appears in my own command line — it kills my shell (exit 144). Find the pid with `grep "[x]pattern"` first (11-22).
+- Brief numbers must be checked against code (coef 1.0 not 0.5; blind teacher sees the problem only; K=100 in main run) (11-21).
+- The gain coming from first-answer accuracy is the intent and what the paper says; do not report it as a tension or caveat (11-23).
+- Say "exists" only after opening the contents: a folder name or a symlink is not a checkpoint; the token may be in the parent .env (11-25).
+- Before averaging "the same setting" runs, read each lineage name: group by train cap / K / schedule first (the 9 "old-setting" runs had 4 different caps) (11-25).
+- One checkpoint moves ±1.5 pts on the 5 test sets: call a rise or a fall only when two or more points agree (11-25).
+- Upload the best run's weights to HF before any cleanup, and write every deletion in the ledger (B0 step 20 was lost) (11-25).
+- Asking for OK and then acting before the answer is a violation; a question from the user is not an approval (11-24).
+- When the user gives a constraint ("only GPU 7 tonight"), do not add automation that stops running jobs on my own; ask or leave it (11-25).
+- pgrep -f also matches when the pattern text appears anywhere else in the same command line (a file path in a later sed); list with ps|grep first, then kill by pid number (12-03).
+- 12-03: Do not say an arm "cannot be the final method" because the teacher is off after step 20: the blind teacher was used for steps 1-20, so "RLBT 20 steps -> teacher off (B) / full-solution GRPO (C)" are valid methods (user correction).
+- 12-03: Before submitting an arm, write "arm vs control = which single variable, which hypothesis". P1 vs B tested teacher on/off, not renewed vs stale; the reviewer caught it, P1c added.
+- 12-03: Every analysis table must first reproduce a recorded number (full-budget column = ledger value) before it is shown. The first token-budget table read the wrong RLRT run.
+- 12-03: Evals at a higher priority than training starve new arms (6 sets x each checkpoint). Screen sets (hdev, AIME24) first; other sets below training.
+- 12-04 Dry runs by a subagent started real trainers outside the queue (env var placed before `cd`, not before the launcher); one landed on GPU 0. Rule: in agent briefs, dry runs must set CUDA_VISIBLE_DEVICES="" and put PRINT_CMD=1 directly on the launcher call; never run a launcher outside the queue.
+- 12-05 Queued an arm (mask cut rows) that the ledger already had (11-07 TdecayB0mask) and re-derived a known finding (11-04/11-08: decline = length change). Rule: before proposing an arm, grep docs/RESULTS_cd9.md and docs/INTENT.md section 3 for the same knob; keep one table of tried axes.
+- 12-05 Never mix 3-set and 5-set numbers in one sentence (.573 is 3-set; its 5-set is .563). State the set count with every score.
+- 12-05 Do not quote a confounded run as a clean comparison (UC .481 changed mask + teacher + sampling; the sampling-only comparison is BU .533 vs .573, 3 sets).
+- 12-05 The 893 problems and their per-problem draw share are fixed (11-11 decision; controls depend on them). Data changes must keep them; I proposed a wider pool and the user had to stop it.
+- 12-06 Queue the paper's 4.2/4.3 analyses together with the method arms; do not wait to be asked. Same for a same-code baseline when the reference run is weeks old.
+- 12-06 A new arm states which single condition it changes; if it changes several (rot893: C3+C4+C5) say so before submitting and keep a one-condition arm beside it.
+- 12-06: 다른 env 가 만든 모델을 새 파이프라인의 시작점으로 쓸 때는 두 env 에서 `AutoConfig` 로 읽은 핵심 값(rope_theta 등)을 먼저 비교하고, 스텝 1의 보상·엔트로피를 기준 실행과 나란히 본다. (2단계 세 실행이 rope_theta 오독으로 무효. 스텝 1 기록에 처음부터 보였음.)
+- 12-06: 실행 스크립트는 큐에 넣기 전에 CPU 로 끝까지 한 번 돌려 본다(병합 경로 오류로 바꿔 넣기 시험 한 건 실패).
+- 교훈(12-06): 파일을 고칠 때 open(p,'w').write(f(open(p).read())) 금지 — 쓰기 열기가 먼저 실행되어 파일이 비워짐(커밋 안 된 en/intro.tex 편집을 잃었다가 대화 기록에서 복원). 먼저 읽어 변수에 두고 쓴다.

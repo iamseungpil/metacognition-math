@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 r"""박스별 내부 신호 채점(수정 22) — 롤아웃의 각 `\boxed` 후보에 대해 동결 ref 로 «약속 무게» w_ans 를 매긴다
-(`mc.pool.pfx_commit_records` 가 이 점수로 PFX 앞부분을 자른다). 채점기(`score_trees`/`mc.trainer.tree_score`)와
-후보 집합(`v5_candidates`)은 학습(`mc/train_hook.py`)이 쓰던 것과 같은 자다.
+(`mc.pool.pfx_commit_records` 가 이 점수로 PFX 앞부분을 자른다). 채점기 `score_trees` 는 학습 선생님 채점(`mc.ref_worker`)과 같다.
 
     python -m mc.shift_check --boxes [--prior] --pool_texts <pool>.texts.jsonl --model_path <ckpt> \
         --out_dir /hdd_data/seungpil/scratch/eval/box_base [--dry_run | --from_scores <scores.json>]
@@ -14,7 +13,6 @@ import functools
 import json
 import math
 import os
-import re
 import sys
 import traceback
 from collections import Counter
@@ -31,9 +29,9 @@ from mc.rollout import merged_model
 ANSWER_HEAD = "\n\nFinal answer: \\boxed{"
 V5_HEADS = (ANSWER_HEAD, "\n\nSo the final answer is \\boxed{", "\n\nTherefore, the answer is \\boxed{")  #: 수정 19 H=3
 _NAN = float("nan")
-W = "/hdd_data/seungpil/scratch/"
+W = (os.environ.get("WORK") or "/hdd_data/seungpil/scratch") + "/"   # 원격: WORK 로 바꾼다(기본 = 이 박스)
 BOX_CAP = 8          #: 수정 22 박스 채점 — 롤아웃마다 앞 8개 박스까지
-TREE_MAX = 16384     #: 트리 한 번의 토큰 상한
+TREE_MAX = int(os.environ.get("MC_TREE_MAX") or 16384)     #: 트리 한 번의 토큰 상한(11-06 생각 모드: 접두 > 상한이면 블록마다 접두 forward 를 다시 하므로 덮어씀)
 TREE_TFLOPS = 26.0   #: 실측 유효 처리량 — v1p_dense 22.6M 토큰 트리 189분(0924, H100·sdpa 임의 가림)
 POOL_TEXTS = W + "data/mc_pool_learn_200_plain.texts.jsonl"
 
@@ -64,20 +62,6 @@ def _pair_ids(tok, ctx: str, head: str, *cands: str):
 
 def _fin(x) -> bool:
     return isinstance(x, (int, float)) and x == x and abs(float(x)) != float("inf")
-
-
-def leak_point(cont: str, answers=()) -> int:
-    r"""누설 = 첫 새 `\boxed` 또는 answers(L · 행 자신의 최종 답) 중 하나의 첫 **진술** 시작. 진술 = `= a`·`is a`·
-    `equals a`·`answer … a`(같은 줄)·a 로 끝나는 줄(# 제목 제외). 앞 [\w.\-/^_{] · 뒤 [\w/^]·`.숫자` 가 붙으면 아니다
-    («-1/3» 안의 1·3, «6.5» 안의 6). \frac{a}{b} ≡ a/b ≡ \dfrac{a}{b}. 없으면 끝.
-    쓰는 곳: `train_hook.pfx_fork`(CH-Fork 가중 구간 = 누설 전) · 관문 G1 채점(`analysis/u_checks_0925/a38_g1_score.py`)."""
-    w, hits = r"[ \t]*(?:\$\$?|\*\*|\\[()\[\]])?[ \t]*", [cont.find("\\boxed")]
-    for a in (str(a) for a in answers if a):
-        for v in filter(None, {a, re.sub(r"\\d?frac\{([^{}]+)\}\{([^{}]+)\}", r"\1/\2", a), a.replace("\\frac", "\\dfrac")}):
-            x = rf"(?<![\w.\-/^_{{]){re.escape(v)}(?![\w/^]|\.\d)"
-            pats = (rf"(?:=|\bequals|\bis){w}{x}", rf"(?i:answer)[^\n]{{0,60}}?{x}", rf"^(?![ \t]*#)[^\n]*?{x}{w}\.?[ \t]*$")
-            hits += [m.start() for p in pats if (m := re.search(p, cont, re.M))]
-    return min((h for h in hits if h >= 0), default=len(cont))
 
 
 def _lse(xs) -> float:
@@ -122,7 +106,7 @@ def v5_candidates(a0: str, labs: dict, fins: list[str], surf: list[str]) -> tupl
                   for s, (L, ds) in st.items()}
 
 
-def score_trees(model, trees, max_tok: int = TREE_MAX, log_every: int = 200, dev=None, per_token: bool = False) -> list:
+def score_trees(model, trees, max_tok: int = TREE_MAX, log_every: int = 200, dev=None, per_token: bool = False, topk: int = 0) -> list:
     """트리들 → 이어 붙인 블록 점수(`mc.trainer.tree_score`, 한 forward 의 토큰이 max_tok 을 넘거나 OOM 이면 블록을 나눈다).
     `dev` = 계산 장치(학습 ref 워커는 매개변수 오프로드라 cuda 를 준다 — None 이면 모델 매개변수 장치)."""
     import time  # noqa: PLC0415
@@ -134,9 +118,9 @@ def score_trees(model, trees, max_tok: int = TREE_MAX, log_every: int = 200, dev
 
     def run(pre, ch):                          # OOM 이면 블록을 반으로 나눠 다시(블록 하나로도 넘치면 그대로 올린다)
         try:
-            return tree_score(model, pre, ch, dev, per_token=True) if per_token else tree_score(model, pre, ch, dev)
+            return tree_score(model, pre, ch, dev, per_token=True, topk=topk) if per_token else tree_score(model, pre, ch, dev)
         except torch.cuda.OutOfMemoryError:
-            if len(ch) < 2 and per_token:    # 수정 28b: 토큰별(CH-Fork) 한 블록 OOM → None(호출자가 균등 가중·계수)
+            if len(ch) < 2 and per_token:    # 수정 28b: 토큰별 한 블록 OOM → None(호출자가 건너뛰고 계수)
                 torch.cuda.empty_cache()
                 return [None]
             if len(ch) < 2:
@@ -180,7 +164,7 @@ def box_requests(tok, recs: list[dict], heads=V5_HEADS, cap: int = BOX_CAP,
             continue
         enc = tok(r["text"], add_special_tokens=False, return_offsets_mapping=True)
         ends = [e for _, e in enc["offset_mapping"]]
-        head, fs, gold = _enc(tok, ctx.turn1_prompt(tok, r["problem"], "plain")), fins[str(r["uid"])], str(r["gold"])
+        head, fs, gold = _enc(tok, ctx.turn1_prompt(tok, r["problem"], ctx.head_variant())), fins[str(r["uid"])], str(r["gold"])
         boxes = []
         for k, (a0, _, e) in enumerate(sp):
             t = next((j + 1 for j, (b, x) in enumerate(enc["offset_mapping"]) if b < e <= x), bisect.bisect_left(ends, e) + 1)

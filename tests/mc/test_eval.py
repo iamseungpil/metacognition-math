@@ -16,20 +16,11 @@ def test_paired_bootstrap_sign_and_ci():
 
 
 def test_single_summary_revision_metrics():
-    rows = [
-        # 박스 2개, 오답 → 정답 (w→r)
-        {"text": r"try \boxed{5} hmm wait \boxed{42}", "gold": "42", "n_tok": 10,
-         "group_id": "g0", "final_answer": "42"},
-        # 박스 2개, 정답 → 오답 (r→w)
-        {"text": r"try \boxed{42} hmm \boxed{5}", "gold": "42", "n_tok": 10,
-         "group_id": "g0", "final_answer": "5"},
-        # 박스 2개인데 같은 답 = 재확인(수정 아님)
-        {"text": r"\boxed{42} check \boxed{42}", "gold": "42", "n_tok": 10,
-         "group_id": "g0", "final_answer": "42"},
-        # 박스 1개
-        {"text": r"\boxed{42}", "gold": "42", "n_tok": 10, "group_id": "g0",
-         "final_answer": "42"},
-    ]
+    rows = [{"text": t, "gold": "42", "n_tok": 10, "group_id": "g0", "final_answer": fa} for t, fa in (
+        (r"try \boxed{5} hmm wait \boxed{42}", "42"),     # 박스 2개, 오답 → 정답 (w→r)
+        (r"try \boxed{42} hmm \boxed{5}", "5"),           # 박스 2개, 정답 → 오답 (r→w)
+        (r"\boxed{42} check \boxed{42}", "42"),           # 박스 2개인데 같은 답 = 재확인(수정 아님)
+        (r"\boxed{42}", "42"))]                            # 박스 1개
     s = E.summarize_single(rows)
     assert s["revised"] == 2 and s["w2r"] == 1 and s["r2w"] == 1
     assert s["confirmed_same_answer"] == 1

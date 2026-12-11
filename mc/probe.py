@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import sys
@@ -20,7 +21,7 @@ from mc.eval import paired_bootstrap
 from mc.grade import answers_equivalent_loose, boxed_answer, boxed_spans, grade_answer, selftest
 from mc.rollout import build_engine, merged_model
 
-PREFIX_BUDGET = 10240   #: 앞부분(≤8,192 토큰 롤아웃에서 자름)+프롬프트 여유 — max_model_len 에 더한다
+PREFIX_BUDGET = int(os.environ.get("MC_PREFIX_BUDGET") or 10240)   #: 앞부분(≤8,192 토큰 롤아웃에서 자름)+프롬프트 여유 — max_model_len 에 더한다(생각 모드 11-06: 덮어씀)
 METRICS = (("reopen_wrong", "wrong", "reopen"), ("revise_wrong", "wrong", "revised"),   # (이름, 계급[:조건 키], 키)
            ("fix_wrong", "wrong", "final_correct"), ("reopen_right", "right", "reopen"),
            ("break_right", "right", "broke"), ("tokens", None, "n_tok"), ("trunc", None, "trunc"),
@@ -174,7 +175,7 @@ def main(argv=None) -> int:
     model = merged_model(a.model_path)
     llm, tok = build_engine(model, max_tokens=a.max_tokens + PREFIX_BUDGET, gpu_util=a.gpu_util,
                             seed=a.seed)
-    outs = llm.generate([ctx.turn1_prompt(tok, r["problem"], "plain") + r["prefix"] for r in sel],
+    outs = llm.generate([ctx.turn1_prompt(tok, r["problem"], ctx.head_variant()) + r["prefix"] for r in sel],
                         SamplingParams(n=a.k, temperature=1.0, top_p=1.0,
                                        max_tokens=a.max_tokens, seed=a.seed))
     rows = [{"pid": r["pid"], "uid": r["uid"], "cls": "right" if r["first_correct"] else "wrong",
