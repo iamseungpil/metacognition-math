@@ -19,7 +19,13 @@ enabling self-assessment, error correction, and calibrated confidence.
 최종 목표는 **메타인지 행동 → 정확도 향상**이다. confidence 정렬은 "유용한 메타인지"의
 한 신호(언제 검산/전환할지 판단)일 때만 가치가 있다.
 
-## 현행 상태 (2026-10-06, cd9 수정 60) — 이 절이 우선한다
+## 현행 상태 (2026-12-14, RLBT) — 이 절이 우선한다
+- **의도**: RLBT 논문(«The Blindfolded Teacher»)의 본표와 분석표를 채운다. 천장을 올리지 않는다. 공개 RLRT 설정 그대로(DAPO 17k 균등 표집, 200스텝, 시드 하나) 여섯 팔(GRPO · RLSD · RLRT · SDPO · OPSD · RLBT)을 같은 스텝에서 비교한다.
+- **문서는 종류마다 하나**: 의도 + 계획 `docs/INTENT.md` · 결과 `docs/LEARNING.md` · 숫자 원장 `docs/RESULTS_cd9.md`(맨 아래가 최신) · 시험한 손잡이 표 `docs/TRIED_AXES_1205.md` · 할 일 `tasks/todo.md` · 지적받은 것 `tasks/lessons.md`. 옛 문서는 `docs/archive/`. 새 문서 파일을 만들지 않는다.
+- **코드**: `mc/`(mc + tests ≤ 5,000줄) · 실험 표와 진입점 `scripts/exp/`(`experiments.tsv`, `train.sh`, `README.md`) · 런처 `scripts/launch/` · 닫은 것 `archive/`.
+- **운영**: GPU 0 ~ 7 전부, 큐 `scripts/local/gpu_queue.py`, 큰 자료는 `/hdd_data/seungpil` 만. 깃 올리기는 사용자가 말할 때만(`docs/INTENT.md` · `docs/LEARNING.md` 는 상시 허용), wandb 없음. 백업 `scripts/exp/hf_sync.py`(비공개 HF). 아래 절들은 이력이다.
+
+## 현행 상태 (2026-10-06, cd9 수정 60) — 12-14 절로 대체됨
 - **의도(고정)**: «특정 언어 패턴인 메타 인지를 내부 신호를 활용해 강화하려는 셀프 디스틸레이션» — 첫 `\boxed` 뒤 «Wait—» 되짚어 틀린 답을 선택적으로 고침. 정확도가 목표, 버릇은 수단, 칭찬 핵심 = 내부 신호(PMI 계열), 쌓아 나가기.
 - **방법(SPONT_PFX, hc2 데이터, Qwen3-4B-Instruct-2507)**: 고정 앞부분 뒤 이어쓰기 8개, 결과 GRPO + 교사(모두 얼린 자기 자신, 문맥만 다름):
   눈 가린 나 = 리셋 증류 `PFX_DISTILL`(문제 + «전에 X», 풀이 가림; 가산, `PFX_DISTILL_ROWS=wrong|all`) · 어제의 나 = 유지 `PFX_KEEP` · 대조 = CH `PFX_FORK=ch`(성공/실패 형제, 곱) · 끈 = `KL_COEF`.

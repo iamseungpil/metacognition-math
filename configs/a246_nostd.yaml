@@ -1,0 +1,7 @@
+# a246 (12-05): S1xnostd = countdown_6arm, but GRPO advantages are not divided by the group std (Dr. GRPO, arXiv 2503.20783):
+# adv = r - mean(group). Credits added after normalisation (PFX_REP, teacher KL) keep their size, so they weigh relatively more.
+defaults:
+  - countdown_6arm
+  - _self_
+algorithm:
+  norm_adv_by_std_in_grpo: false

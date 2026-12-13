@@ -1,34 +1,18 @@
 #!/usr/bin/env bash
-# mc/run.sh ARM SEED [STEPS=50] [--dry-run]
-# 발사기 — 진입점은 **`mc.trainer`** 다. 유일한 팔(0925 정리): SPONT_PFX(mc/train_hook.MC_ARM_SPECS).
-#
-# SPONT_PFX(0923·0925) = 고정 첫 박스 앞부분(DATA_TRAIN) 뒤 K 이어 쓰기 · verl GRPO · plain · constant ·
-# LABEL=gold(기본) · RESP_LEN 4096 · ROLLOUT_N 8 · 에이전트 루프 mc_prefix(mc/agent_loop.yaml) ·
-# MAX_PROMPT 8704.
-# PFX_TRUNC=mask(수정 32) = 상한에서 잘린 이어쓰기는 학습에서 제외. PFX_BREAK_W=w(수정 43) = 맞은 첫 답을 뒤집은 실패 벌 × w.
-# PFX_REP=c(수정 43) = 같은 답 3번째 확인 뒤 말에만 작은 벌(끝낸·잘린 행 모두).
-# 앞부분 표집 무게 = extra_info[PFX_WEIGHT_KEY=weight](수정 25). 계보 mc_SPONT_PFX_<label>_s<seed>_r<len>
-# [_fork<mode>][_tm|_t0[_tr<r>]][_bw<w>][_rp<c>][_ac<c>][_ds<β>[x]][_vr<v>][_rt<route>][_kl<c>][_chi<ε>][_mb<n>][_<TAG>].
-# [_tc<mode>](수정 98 PFX_TEACHER_CTX=doubt|blind|route|routegold|same(same = 통제: 학생 문맥 그대로) = OPSD 선생님이 학생 문맥에서 이어쓰기 전체를 읽음; PFX_OPSD_K·PFX_DISTILL 필요).
-# (R2·zero·RIGHT_SHARE·STOP·TAIL0·loop·REP_HARD·DISTILL_ROWS·ALLOC·CONFIRM·BRAKE·FORK=ch|add·FIN·OUTCOME·SIGN·VERDICT·ROUTE·DISTILL_START|NOTE|CLEAN 는 실패로 삭제 — 수정 33/38/43/46/59b/65b/83/87/93/94)
-#
-# ★PROMPT_VARIANT=plain: 프롬프트는 parquet 의 `prompt` 컬럼에 구워져 있으므로(verl RLHFDataset)
-#   plain 으로 구운 DATA_TRAIN/DATA_VAL 을 함께 줘야 한다(mc/pool.py 가 PROMPT_VARIANT 로 굽는다;
-#   어긋나면 mc/trainer.check_prompt_lengths 가 즉사). 평가·롤아웃은 이 env 만으로 갈린다.
-# ★LR_SCHED=constant(기본)|cosine — constant 는 워밍업 0. 끊어 학습(STEPS 를 늘려 다시 부르면
-#   resume)에서 일정이 안 갈리게 SPONT_PFX 기본은 constant 다.
-# ★TRAIN_DONE 마커 = `steps=<도달 스텝> <시각>`. 마커 스텝 ≥ STEPS 면 학습을 건너뛰고, 작으면
-#   resume_mode=auto 로 최신 global_step 에서 STEPS 까지 잇는다(옛 마커 = 스텝 없음 → 완료로 본다).
-# ★EVAL_STEPS: 미설정 = 모든 global_step 병합·12k 평가 · `10,25` = 그 스텝만 · `0` = 평가 없음.
-#
-# env   LABEL=gold|majority · RESP_LEN=4096 · OUTCOME_MODE=group · LR_SCHED
-#       PFX_FORK=rlsd|rlrt|sdpo|blind · PFX_TRUNC=keep|mask|zero · PFX_TRUNC_R(zero 일 때 잘린 행 보상, 기본 0; 계보 _tr<r>) · PFX_BREAK_W · PFX_REP · PFX_WEIGHT_KEY · PFX_DISTILL(_SHUF) · PFX_OPSD_K=k·PFX_OPSD_SHUF=1(위약: 선생님 분포 말 자리 섞기; 계보 K..sh)·PFX_OPSD_COEF=λ(수정 93 상위 k 분포 맞춤; PFX_DISTILL 필요) · PFX_TEACHER_CTX=doubt|blind|route|routegold(수정 98; 데이터에 route_blind 열은 route 만 필요, PFX_OPSD_K>0·PFX_DISTILL>0·FORK 와 안 섞음, 계보 _tc<mode>) · KL_COEF · PFX_GUARD_ABS · CLIP_HIGH · MINI_BATCH
-#       MODEL_PATH · DATA_TRAIN · TRAIN_BATCH · VLLM_UTIL
-#       REF_OFFLOAD/ACTOR_OFFLOAD · TAG · SAVE_FREQ · EVAL_STEPS
-#
-# ⛔`SLIM`/`PAGED` 는 **없다** — verl09 env 에 bitsandbytes 가 없어 8비트 옵티마이저는 즉사한다
-#   (2026-09-21). 옵티마이저는 torch AdamW 고정, 메모리는 optimizer_offload=true(항상 켬).
-# ★GPU 는 큐가 CUDA_VISIBLE_DEVICES 로 준다(여기서 건드리지 않는다). wandb·git 은 쓰지 않는다.
+# mc/run.sh ARM SEED [STEPS=50] [--dry-run] — one training run of `mc.trainer` (ARM = SPONT_PFX, the only arm), then merge + eval.
+# Normally called by a launcher (scripts/exp/rlbt.sh); experiments are rows of scripts/exp/experiments.tsv.
+# SPONT_PFX = K continuations after a fixed first attempt (DATA_TRAIN prompt column, PROMPT_VARIANT=plain), verl GRPO, LABEL=gold,
+#   agent loop mc_prefix (mc/agent_loop.yaml), RESP_LEN 4096, ROLLOUT_N 8, MAX_PROMPT 8704 (longer prompts are dropped by verl:
+#   mc/trainer.check_prompt_lengths refuses them first), LR 1e-6 constant (no warmup, so a longer STEPS resumes the same schedule).
+# Trainer env (read by mc/train_hook.py, mc/ref_worker.py, mc/trainer.py; see their docstrings):
+#   PFX_TRUNC=keep|mask|zero|newbox (+PFX_TRUNC_R) · PFX_BREAK_W · PFX_REP · PFX_WEIGHT_KEY · PFX_DATA_SKIP · PFX_GUARD_ABS · PFX_MIX=1 · PFX_CAP
+#   teacher: PFX_DISTILL>0 + PFX_OPSD_K=k (+PFX_OPSD_COEF, PFX_OPSD_DECAY, PFX_TEACHER_CTX=blind|same|other|doubt|route, PFX_BLIND_NOTE, PFX_RLSD=1|kl (kl = KL + adv weight) [+PFX_RLSD_EPS], PFX_OPSD_GATE=outcome) · MC_TEACHER_PATH=<merged HF dir> (frozen ref/teacher weights only; lineage _tw<md5[:6]>)
+#   MC_THINK · MC_LEAN_LOGITS · MC_ENT_CHUNK · KL_COEF · CLIP_HIGH · MINI_BATCH · LR · TRAIN_BATCH · MODEL_PATH · DATA_TRAIN · CONFIG_NAME · TAG
+#   Deleted knobs (mc/train_hook.DELETED_KNOBS) stop the run.
+# Lineage = checkpoint dir name; it carries every knob above that changes training, so a different run never resumes another's
+#   checkpoint (resume_mode=auto). RUN_ENV.txt guards the knobs that are not in the name.
+# TRAIN_DONE = `steps=<reached> <time>`: if >= STEPS only merge + eval run. EVAL_STEPS: unset = every global_step, `10,25` = those, `0` = none.
+# No wandb, no git, no 8-bit optimizer (bitsandbytes missing in verl09: torch AdamW + optimizer_offload). The queue sets CUDA_VISIBLE_DEVICES.
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -69,7 +53,6 @@ export OUTCOME_MODE="${OUTCOME_MODE:-group}"
 [ "${OUTCOME_MODE}" = "group" ] || { echo "[mc] FATAL: SPONT_PFX 는 OUTCOME_MODE=group 전용이다" >&2; exit 1; }
 for k in PFX_DISTILL_START PFX_DISTILL_NOTE PFX_DISTILL_CLEAN PFX_ADV_CAP PFX_TEACH_POOL PFX_TEACH_BRIDGE PFX_TEACHER; do [ -z "${!k:-}" ] || { echo "[mc] FATAL: ${k} 는 지운 손잡이(수정 94: 막힌 자리 창 C/Cs 닫힘 · ADV_CAP = CH 종결 · TEACH_POOL·BRIDGE = 수정 94–97 삭제)" >&2; exit 1; }; done
 case "${LR_SCHED}" in cosine|constant) ;; *) echo "[mc] FATAL: LR_SCHED=${LR_SCHED} 은 cosine|constant" >&2; exit 1 ;; esac
-case "${PFX_OPSD_DIR:-fwd}" in fwd|rev) ;; *) echo "[mc] FATAL: PFX_OPSD_DIR=${PFX_OPSD_DIR} 은 fwd|rev(11-06)" >&2; exit 1 ;; esac
 case "${MC_THINK:-0}" in 0|1) ;; *) echo "[mc] FATAL: MC_THINK=${MC_THINK} 은 0|1(11-06 생각 모드)" >&2; exit 1 ;; esac
 
 MODEL_PATH="${MODEL_PATH:-${ROOT}/scratch/models/Qwen3-4B-Instruct-2507}"
@@ -77,22 +60,23 @@ MODEL_PATH="${MODEL_PATH:-${ROOT}/scratch/models/Qwen3-4B-Instruct-2507}"
 #   `resume_mode=auto` 가 **남의 체크포인트**에서 이어 버린다(0921 발견) — 다른 것은 전부 박는다.
 export PROMPT_VARIANT
 V4=""                                    # PFX-B 기본은 옛 이름 그대로(계보에 아무것도 안 박는다)
-[ -n "${PFX_FORK:-}" ] && V4="${V4}_fork${PFX_FORK}"   # CH-Fork 수정 28
 [ "${PFX_TRUNC:-keep}" = "mask" ] && V4="${V4}_tm"                  # 수정 32: 잘린 이어쓰기 = 학습에서 제외
 [ "${PFX_TRUNC:-keep}" = "zero" ] && V4="${V4}_t0${PFX_TRUNC_R:+_tr${PFX_TRUNC_R}}"                  # 10-22: 잘린 답 = 보상 0(표준 verl·RLRT GRPO 대조)
+[ "${PFX_TRUNC:-keep}" = "newbox" ] && V4="${V4}_tnb${PFX_TRUNC_R:+_tr${PFX_TRUNC_R}}"   # 12-10: as zero, but a cut row with its own new box is graded
 [ -n "${PFX_BREAK_W:-}" ] && V4="${V4}_bw${PFX_BREAK_W}"             # 수정 43: 뒤집은 실패 벌 × w
 [ -n "${PFX_REP:-}" ] && V4="${V4}_rp${PFX_REP}"                   # 수정 43: 반복 확인 벌
-[ -n "${PFX_DISTILL:-}" ] && V4="${V4}_ds${PFX_DISTILL}$([ "${PFX_DISTILL_SHUF:-}" = 1 ] && echo x || true)$([ -n "${PFX_OPSD_K:-}" ] && echo "K${PFX_OPSD_K}${PFX_OPSD_COEF:+l${PFX_OPSD_COEF}}${PFX_OPSD_DECAY:+dc${PFX_OPSD_DECAY}}$([ "${PFX_MIX:-}" = 1 ] && echo mix || true)$([ "${PFX_OPSD_SHUF:-}" = 1 ] && echo sh || true)" || true)"   # 수정 51/52: 자기 풀이 가린 자기 자신 증류(말당 β·d) · x = 55 위약(자리 섞기) · K<k>[l<λ>] = 93 OPSD 상위 k 분포 맞춤(표집 말 크레딧 대체)
+[ -n "${PFX_DISTILL:-}" ] && V4="${V4}_ds${PFX_DISTILL}$([ -n "${PFX_OPSD_K:-}" ] && echo "K${PFX_OPSD_K}${PFX_OPSD_COEF:+l${PFX_OPSD_COEF}}${PFX_OPSD_DECAY:+dc${PFX_OPSD_DECAY}}$([ "${PFX_MIX:-}" = 1 ] && echo mix || true)" || true)"   # teacher on · K<k>[l<λ>][dc<d>][mix] = top-k KL, coef, decay, row mix
+[ -n "${PFX_CAP:-}" ] && V4="${V4}_pc${PFX_CAP}"                   # 12-06: prefix rows stop at PFX_CAP tokens (RESP_LEN = plain-row width)
 [ -n "${PFX_TEACHER_CTX:-}" ] && V4="${V4}_tc${PFX_TEACHER_CTX}"   # 수정 98: OPSD 선생님 문맥 모드(doubt|blind|route)
 [ -n "${KL_COEF:-}" ] && V4="${V4}_kl${KL_COEF}"                   # 수정 53: 전역 KL 손실 계수(기본 yaml .002)
-[ "${PFX_RLSD:-}" = 1 ] && V4="${V4}_rlsd"                        # a223: 선생님 = RLSD 식 결과 adv 말별 크기(상위 K KL 대신)
+[ -n "${PFX_RLSD:-}" ] && V4="${V4}_rlsd$([ "${PFX_RLSD}" = kl ] && echo kl || true)${PFX_RLSD_EPS:+e${PFX_RLSD_EPS}}"; [ -z "${PFX_OPSD_GATE:-}" ] || V4="${V4}_gto"   # 12-08 _gto = PFX_OPSD_GATE=outcome · a223 (12-06 port): teacher = per-token weight of the outcome adv (no KL) · e<ε>
 [ -n "${CLIP_HIGH:-}" ] && V4="${V4}_chi${CLIP_HIGH}"             # 수정 70: DAPO clip-higher(낮은 쪽 .2 고정)
 [ -n "${MINI_BATCH:-}" ] && V4="${V4}_mb${MINI_BATCH}"            # 수정 70: PPO 미니배치(기본 yaml 16)
-[ "${PFX_OPSD_DIR:-fwd}" = "fwd" ] || V4="${V4}_dir${PFX_OPSD_DIR}"   # 11-06 절제: 선생님 KL 방향(rev)
-[ "${PFX_OPSD_NOCUT:-0}" = "1" ] && V4="${V4}_nc"                  # 11-06 절제: 잘린 행은 선생님 KL 밖
 [ "${ROLLOUT_N}" = "8" ] || V4="${V4}_n${ROLLOUT_N}"               # 11-06 절제: 묶음 크기(기본 8 은 옛 이름 그대로)
 [ "${LR:-1e-6}" = "1e-6" ] || V4="${V4}_lr${LR}"                   # 11-06 절제: 학습률(기본 1e-6 은 옛 이름 그대로)
 [ "${MC_THINK:-0}" = "1" ] && V4="${V4}_think"                     # 11-06 생각 모드(Qwen3 혼합 모델; 기본 끔은 옛 이름 그대로)
+[ -z "${MC_TEACHER_PATH:-}" ] || V4="${V4}_tw$(printf %s "${MC_TEACHER_PATH}" | md5sum | cut -c1-6)"   # 12-03 (back 12-08): 얼린 선생님(ref) 무게만 다른 경로(비면 옛 이름 그대로)
+[ -z "${MC_SCORER:-}" ] || V4="${V4}_${MC_SCORER##*:}"   # 12-10 code track: MC_SCORER=module:obj replaces the math grader (mc/train_hook.pfx_rewards); unset = old name
 [ "${PROMPT_VARIANT}" = "plain" ] || V4="${V4}_${PROMPT_VARIANT}"
 [ "${LR_SCHED}" = "constant" ] || V4="${V4}_${LR_SCHED}"
 LINEAGE="mc_${ARM}_${LABEL:-gold}_s${SEED}_r${RESP_LEN}${V4}"
@@ -128,7 +112,7 @@ export RAY_prestart_worker_first_driver=0
 LR_ARGS=()
 if [ "${LR_SCHED}" = "constant" ]; then
   LR_ARGS=("actor_rollout_ref.actor.optim.warmup_style=constant"
-           "actor_rollout_ref.actor.optim.lr_warmup_steps_ratio=0")
+           "actor_rollout_ref.actor.optim.lr_warmup_steps_ratio=0" ${LR_WARMUP:+"actor_rollout_ref.actor.optim.lr_warmup_steps=${LR_WARMUP}"})   # LR_WARMUP=10 = public RLRT ramp (12-12)
 fi
 TRAIN_CMD=(python -u -m mc.trainer
   "--config-name=${CONFIG_NAME:-countdown_6arm}"
@@ -152,7 +136,7 @@ TRAIN_CMD=(python -u -m mc.trainer
   "data.val_files=${DATA_VAL}"
   "++data.seed=${SEED}"
   ${DATA_SHUFFLE:+"++data.shuffle=${DATA_SHUFFLE}"}   # [A151] False = 사전 섞은 parquet 을 순서대로 한 번(verl SequentialSampler)
-  "++data.apply_chat_template_kwargs.enable_thinking=$([ "${MC_THINK:-0}" = 1 ] && echo true || echo false)"
+  "++data.apply_chat_template_kwargs.enable_thinking=$([ "${MC_THINK:-0}" = 1 ] || [ "${PROMPT_VARIANT}" = base_boxed ] && echo true || echo false)"
   "data.train_batch_size=${TRAIN_BATCH:-32}"
   "data.max_prompt_length=${MAX_PROMPT}"
   "data.max_response_length=${MAX_RESP}"
@@ -179,6 +163,7 @@ TRAIN_CMD=(python -u -m mc.trainer
   "actor_rollout_ref.rollout.enforce_eager=true"
   "++trainer.total_training_steps=${STEPS}"
   "trainer.resume_mode=auto"
+  ${CKPT_LOAD:+"actor_rollout_ref.actor.checkpoint.load_contents=${CKPT_LOAD}"}   # launcher only: first resume from a kept model ([model] = no optimizer/extra)
   "trainer.save_freq=${SAVE_FREQ:-5}"
   "trainer.max_actor_ckpt_to_keep=${CKPT_KEEP:-2}"   # 10-21: 촘촘한 저장(양보 대비) · 최근 2개만 남김(디스크)
   "trainer.test_freq=0"
@@ -195,11 +180,11 @@ RUN_ENV="LR=${LR:-1e-6} DATA_TRAIN=${DATA_TRAIN} PFX_WEIGHT_KEY=${PFX_WEIGHT_KEY
 [ -z "${PFX_BREAK_W:-}" ] || RUN_ENV="${RUN_ENV} PFX_BREAK_W=${PFX_BREAK_W}"
 [ -z "${PFX_REP:-}" ] || RUN_ENV="${RUN_ENV} PFX_REP=${PFX_REP}"
 [ -z "${PFX_DISTILL:-}" ] || RUN_ENV="${RUN_ENV} PFX_DISTILL=${PFX_DISTILL}"
-[ -z "${PFX_DISTILL_SHUF:-}" ] || RUN_ENV="${RUN_ENV} PFX_DISTILL_SHUF=${PFX_DISTILL_SHUF}"
 [ -z "${PFX_OPSD_K:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_K=${PFX_OPSD_K}"                         # 수정 93
-[ -z "${PFX_OPSD_COEF:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_COEF=${PFX_OPSD_COEF}"; [ -z "${PFX_OPSD_DECAY:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_DECAY=${PFX_OPSD_DECAY}"; [ -z "${PFX_OPSD_SHUF:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_SHUF=${PFX_OPSD_SHUF}"
-[ "${PFX_MIX:-}" != 1 ] || RUN_ENV="${RUN_ENV} PFX_MIX=1"                                 # a227 row mix carries the teacher decay
-[ -z "${PFX_TEACHER_CTX:-}" ] || RUN_ENV="${RUN_ENV} PFX_TEACHER_CTX=${PFX_TEACHER_CTX}"; [ -z "${PFX_RLSD:-}" ] || RUN_ENV="${RUN_ENV} PFX_RLSD=${PFX_RLSD}"                 # 수정 98 · a223
+[ -z "${PFX_OPSD_COEF:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_COEF=${PFX_OPSD_COEF}"; [ -z "${PFX_OPSD_DECAY:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_DECAY=${PFX_OPSD_DECAY}"; [ -z "${LR_WARMUP:-}" ] || RUN_ENV="${RUN_ENV} LR_WARMUP=${LR_WARMUP}"
+[ "${PFX_MIX:-}" != 1 ] || RUN_ENV="${RUN_ENV} PFX_MIX=1"; [ -z "${PFX_CAP:-}" ] || RUN_ENV="${RUN_ENV} PFX_CAP=${PFX_CAP}"   # 12-06 row mix · prefix-row cap
+[ -z "${PFX_TEACHER_CTX:-}" ] || RUN_ENV="${RUN_ENV} PFX_TEACHER_CTX=${PFX_TEACHER_CTX}"
+[ -z "${PFX_RLSD:-}" ] || RUN_ENV="${RUN_ENV} PFX_RLSD=${PFX_RLSD}"; [ -z "${PFX_RLSD_EPS:-}" ] || RUN_ENV="${RUN_ENV} PFX_RLSD_EPS=${PFX_RLSD_EPS}"; [ -z "${PFX_OPSD_GATE:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_GATE=${PFX_OPSD_GATE}"   # a223 · 12-08
 [ -z "${KL_COEF:-}" ] || RUN_ENV="${RUN_ENV} KL_COEF=${KL_COEF}"
 [ -z "${CLIP_HIGH:-}" ] || RUN_ENV="${RUN_ENV} CLIP_HIGH=${CLIP_HIGH}"
 [ -z "${MINI_BATCH:-}" ] || RUN_ENV="${RUN_ENV} MINI_BATCH=${MINI_BATCH}"
@@ -207,6 +192,7 @@ RUN_ENV="LR=${LR:-1e-6} DATA_TRAIN=${DATA_TRAIN} PFX_WEIGHT_KEY=${PFX_WEIGHT_KEY
 [ -z "${N_GPUS:-}" ] || RUN_ENV="${RUN_ENV} N_GPUS=${N_GPUS}"
 [ -z "${DATA_SHUFFLE:-}" ] || RUN_ENV="${RUN_ENV} DATA_SHUFFLE=${DATA_SHUFFLE}"
 [ "${MC_THINK:-0}" = "0" ] || RUN_ENV="${RUN_ENV} MC_THINK=${MC_THINK}"
+[ -z "${MC_TEACHER_PATH:-}" ] || RUN_ENV="${RUN_ENV} MC_TEACHER_PATH=${MC_TEACHER_PATH}"; [ -z "${MC_SCORER:-}" ] || RUN_ENV="${RUN_ENV} MC_SCORER=${MC_SCORER}"
 if [ -f "${CKPT_DIR}/RUN_ENV.txt" ] && [ "$(cat "${CKPT_DIR}/RUN_ENV.txt")" != "${RUN_ENV}" ]; then
   echo "[mc] FATAL: ${CKPT_DIR}/RUN_ENV.txt 와 설정이 다르다 — 이어 학습 금지" >&2
   diff <(tr ' ' '\n' < "${CKPT_DIR}/RUN_ENV.txt") <(tr ' ' '\n' <<< "${RUN_ENV}") >&2

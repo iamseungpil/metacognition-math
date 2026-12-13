@@ -29,17 +29,55 @@ def _f(env: str, default: float) -> float:
     return default if v is None or not str(v).strip() else float(v)
 
 
-def teacher_lam(step: int) -> float:
-    """Teacher weight λ = max(0, 1 − (step−1)/PFX_OPSD_DECAY) (same as RLRT `_compute_rlsd_lambda`); no decay → 1."""
-    return max(0.0, 1.0 - (step - 1) / d) if (d := _f("PFX_OPSD_DECAY", 0.0)) > 0 else 1.0
+def teacher_lam(step: int, d: float) -> float:
+    """Teacher weight λ = max(0, 1 − (step−1)/d), d = PFX_OPSD_DECAY (same as RLRT `_compute_rlsd_lambda`); no decay → 1."""
+    return max(0.0, 1.0 - (step - 1) / d) if d > 0 else 1.0
+
+
+def knobs() -> dict:
+    """The edge: every trainer env knob of `pfx_rewards`, read and checked once per step (the functions below take these values)."""
+    k = {"trunc": (os.environ.get("PFX_TRUNC") or "keep").strip().lower(), "trunc_r": _f("PFX_TRUNC_R", 0.0), "rep": _f("PFX_REP", 0.0),
+         "beta": _f("PFX_DISTILL", 0.0), "K": int(_f("PFX_OPSD_K", 0)), "tc": tctx_mode(),
+         "dec": _f("PFX_OPSD_DECAY", 0.0), "bw": _f("PFX_BREAK_W", 1.0), "note": os.environ.get("PFX_BLIND_NOTE", ""),
+         "mix": os.environ.get("PFX_MIX") or "", "cap": int(_f("PFX_CAP", 0)),
+         "rlsd": os.environ.get("PFX_RLSD") or "", "eps": _f("PFX_RLSD_EPS", -1.0), "gate": os.environ.get("PFX_OPSD_GATE") or ""}
+    if k["trunc"] not in ("keep", "mask", "zero", "newbox"):
+        raise ValueError(f"[MC] PFX_TRUNC={k['trunc']!r} — keep|mask|zero|newbox (loop 42 는 실패로 삭제; zero = 10-22 표준 verl·RLRT GRPO 대조)")
+    K, beta, tc = k["K"], k["beta"], k["tc"]
+    if K < 0 or (K and beta <= 0) or (beta > 0 and not K) or (tc and K <= 0):
+        raise ValueError("[MC] PFX_OPSD_K(수정 93) ≥ 0 · PFX_DISTILL>0 과 함께(가산 증류 단독은 11-19 삭제) — PFX_TEACHER_CTX(수정 98)는 PFX_OPSD_K>0·PFX_DISTILL>0 필요")
+    if k["dec"] < 0 or (k["dec"] and not K):
+        raise ValueError("[MC] PFX_OPSD_DECAY(11-16) ≥ 0 · PFX_OPSD_K>0 필요")
+    if k["mix"] not in ("", "1") or (k["mix"] and k["dec"] <= 0) or k["cap"] < 0:
+        raise ValueError("[MC] PFX_MIX=1 needs PFX_OPSD_DECAY>0 (the row mix follows λ) · PFX_CAP ≥ 0")
+    if k["rlsd"] not in ("", "1", "kl") or (k["rlsd"] and (not tc or k["mix"] or (k["rlsd"] == "1" and _f("PFX_OPSD_COEF", 1.0) != 1.0))) or (k["eps"] != -1.0 and not (k["rlsd"] and 0 < k["eps"] < 1)):
+        raise ValueError("[MC] PFX_RLSD=1|kl needs PFX_TEACHER_CTX; not with PFX_MIX; =1 not with PFX_OPSD_COEF≠1 (no KL term; kl: COEF scales the KL only) · PFX_RLSD_EPS in (0, 1), only with PFX_RLSD")
+    if k["gate"] not in ("", "outcome") or (k["gate"] and (not K or not tc or k["rlsd"] or k["mix"])):
+        raise ValueError("[MC] PFX_OPSD_GATE=outcome needs PFX_OPSD_K>0 and PFX_TEACHER_CTX; not with PFX_RLSD or PFX_MIX")
+    return k
 
 
 def mix_keep(first_wrong: list, lam: float, seed: int, step: int) -> set:
-    """PFX_MIX=1 (a227): prompt indices that keep their prefix. n = round(λ·N), wrong-class share = round(n·N_wrong/N)
-    (same fraction in each first_wrong class; two classes → largest remainder), RNG seeded by (data seed, step)."""
+    """PFX_MIX=1 (a227, 12-06 port): prompt indices that keep their prefix; the others become plain full-solution prompts (prefix ""). n = round(λ·N), same share in each first_wrong class (wrong share = round(n·N_wrong/N)), RNG seeded by (data seed, step)."""
     N, rng, w = len(first_wrong), random.Random(1_000_003 * seed + step), [bool(x) for x in first_wrong]
     n = int(lam * N + 0.5); kw = int(n * sum(w) / max(1, N) + 0.5)   # noqa: E702
     return set(rng.sample([i for i in range(N) if w[i]], kw)) | set(rng.sample([i for i in range(N) if not w[i]], n - kw))
+
+
+def outcome_rewards(r: list, cut: list, trunc: str, trunc_r: float, own_box=()) -> tuple[list, list]:
+    """Outcome reward per row after truncation (pure): zero → cut rows get trunc_r and stay in GRPO (10-22/10-24) · mask → cut rows are dropped (수정 32/32c, DAPO overlong filtering: own uid, adv 0, loss mask 0) · newbox (12-10) → as zero, but a cut row whose continuation wrote its own box (own_box[i] = score "reopen") keeps its graded r · keep → graded at the last box. Returns (r, dropped rows)."""
+    return ([trunc_r if i in cut and not (trunc == "newbox" and own_box[i]) else x for i, x in enumerate(r)] if trunc in ("zero", "newbox") else list(r)), (cut if trunc == "mask" else [])
+
+
+def break_rows(rows: list, r: list, n_tok: list, cut: list) -> list:
+    """Rows whose right first answer was broken (수정 43, the PFX_BREAK_W penalty) — rows in `cut` excluded (11-10: length is not a broken answer; PFX_BREAK_CUT, which counted them again, closed 12-06)."""
+    return [i for i in range(len(rows)) if rows[i]["cls"] == "right" and r[i] <= 0 and n_tok[i] > 0 and i not in cut]
+
+
+def derange(uids: list, seed: int, step: int) -> dict:
+    """PFX_TEACHER_CTX=other (12-04 placebo): problem uid → another uid of the same batch (seeded shuffle, then shift by one = no fixed point when ≥ 2 uids)."""
+    u = list(dict.fromkeys(uids)); random.Random(1_000_003 * seed + step).shuffle(u)   # noqa: E702
+    return {a: u[(j + 1) % len(u)] for j, a in enumerate(u)}
 
 
 def arm_spec(arm: str) -> dict:
@@ -60,7 +98,9 @@ def label_mode() -> str:
 DELETED_KNOBS = ("W_PMI2", "PFX_CHECK_COST", "PFX_CHECK_W", "PFX_RIGHT_SHARE", "PFX_STOP", "PFX_STOP_W", "PFX_TAIL0", "PFX_REP_HARD", "PFX_DISTILL_ROWS",
                  "PFX_ALLOC", "PFX_ALLOC_SHUF", "PFX_CONFIRM", "PFX_BRAKE", "PFX_KEEP", "PFX_CELL_KEEP", "PFX_CELL_BREAK", "PFX_ONPOL", "PFX_FIN", "PFX_OUTCOME",
                  "PFX_VERDICT_SRC", "PFX_PROBE_TAU", "PFX_DISTILL_SIGN", "PFX_VERDICT", "PFX_VERDICT_MIN", "PFX_ROUTE", "MC_DUMP_ADV",
-                 "PFX_DISTILL_START", "PFX_DISTILL_NOTE", "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACH_BRIDGE", "PFX_TEACHER", "PFX_FORK", "PFX_DISTILL_SHUF")
+                 "PFX_DISTILL_START", "PFX_DISTILL_NOTE", "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACH_BRIDGE", "PFX_TEACHER", "PFX_FORK", "PFX_DISTILL_SHUF",
+                 "PFX_OPSD_SHUF", "PFX_ONLINE",   # 12-04 removed: unused since 10-29 / 11-22 / 11-25 (closed arms)
+                 "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR")   # 12-06 removed: closed arms (docs/TRIED_AXES_1205.md); MC_TEACHER_PATH back 12-08
 
 
 def outcome_mode() -> str:
@@ -68,10 +108,10 @@ def outcome_mode() -> str:
     m = (os.environ.get("OUTCOME_MODE") or "group").strip().lower()
     if m != "group":
         raise ValueError(f"[MC] OUTCOME_MODE={m!r} — SPONT_PFX 는 group 전용")
-    stale = sorted(k for k in os.environ if k in DELETED_KNOBS or k.startswith("PMI2_"))
+    stale = sorted(k for k, v in os.environ.items() if v.strip() and (k in DELETED_KNOBS or k.startswith("PMI2_")))   # set = non-empty
     if stale:
         raise ValueError(f"[MC] 지운 손잡이 {stale} — PMI2·R2 검산 비용·STOP·TAIL0·REP_HARD·DISTILL_ROWS·ALLOC·CONFIRM·BRAKE·KEEP·FIN·OUTCOME·VERDICT·ROUTE"
-                         "·MC_DUMP_ADV·DISTILL_START/NOTE/CLEAN·ADV_CAP·TEACH_POOL/BRIDGE·TEACHER=policy·FORK·DISTILL_SHUF(사유: 사전등록 수정 33–97·docs/RESULTS_cd9.md) — 실패로 삭제됨")
+                         "·MC_DUMP_ADV·DISTILL_START/NOTE/CLEAN·ADV_CAP·TEACH_POOL/BRIDGE·TEACHER=policy·FORK·DISTILL_SHUF·OPSD_SHUF·ONLINE·OPSD_ROWS·OPSD_NOCUT·RIGHT_CAP·BREAK_CUT·OPSD_DIR(사유: 사전등록 수정 33–97·docs/RESULTS_cd9.md) — 실패로 삭제됨")
     return m
 
 
@@ -92,10 +132,7 @@ def first_ref_path(name: str = "FIRST_REF.txt") -> Path | None:
 
 
 def pfx_guard(steps) -> str | None:
-    """PFX 파괴 가드 — break|right 최근 3스텝 평균 > max(.05, 2 × 처음 3스텝 평균)(라벨·gold 각각). 학습 풀은 답이
-    잘 바뀌는 문제라 base 부터 gold 파괴가 높다(스모크 step1 .125 대 탐침 .004) → 절대선 대신 자기 기준선의 2배.
-    기준선은 `FIRST_REF_PFX.json` 에 남겨 끊어 학습(resume)을 견딘다. 수정 36: `*_live`(PFX_TRUNC=mask 에서 학습에 들어가는
-    잘리지 않은 행만)가 있으면 그것으로 본다 — 잘린 행의 도중 박스 «망침» 은 길이 문제라 가드를 헛울렸다(0929 H4c), 기준선은 옛 키를 잇는다."""
+    """PFX 파괴 가드 — break|right 최근 3스텝 평균 > max(.05, 2 × 처음 3스텝 평균)(라벨·gold 각각). 학습 풀은 답이 잘 바뀌는 문제라 base 부터 gold 파괴가 높다(스모크 step1 .125 대 탐침 .004) → 절대선 대신 자기 기준선의 2배. 기준선은 `FIRST_REF_PFX.json` 에 남겨 끊어 학습(resume)을 견딘다. 수정 36: `*_live`(PFX_TRUNC=mask 에서 학습에 들어가는 잘리지 않은 행만)가 있으면 그것으로 본다 — 잘린 행의 도중 박스 «망침» 은 길이 문제라 가드를 헛울렸다(0929 H4c), 기준선은 옛 키를 잇는다."""
     p = first_ref_path("FIRST_REF_PFX.json")
     ref = json.loads(p.read_text()) if p is not None and p.is_file() else {}
     live = "_live" if any("pfx_break_right_live" in s for s in steps) else ""
@@ -149,40 +186,31 @@ def token_rewards(data, tok, trainer, step) -> tuple[list, dict, dict]:
 
 
 def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
-    r"""SPONT_PFX — 응답 = 고정 앞부분(프롬프트, `mc.trainer.prefix_agent_loop`) 뒤 이어 쓰기. r = 1[앞부분+이어 쓰기의
-    최종 답 ≡ L](`mc.probe.score` — 새 박스가 없으면 앞부분의 첫 답; L = gold 또는 parquet 다수결 `label`)을 마지막
-    토큰에 → verl GRPO(같은 앞부분 K 개 = 같은 uid). 앞부분 무게는 **표집**에서만(`trainer.pfx_sampler`, 수정 25).
-    PFX_TRUNC: keep(도중 박스로 채점) · mask(32/32c, 학습에서 제외 — 묶음 통계·손실 분모·KL 밖) · zero(잘린 행 보상 0, 학습에 남김 — 10-22 GRPO 기준선 대조 전용; 28f 의 앞부분 판 실패와 별개).
-    곱(결과 adv 재배분): PFX_BREAK_W=w(43, 맞은 첫 답 뒤집은 실패 × w).
-    가산: PFX_DISTILL>0 은 선생님 켬 표지(PFX_OPSD_K 필요; 51 가산 증류 `pfx_distill`·55 위약은 11-19 삭제) · PFX_REP=c(43, `pfx_rep`, 같은 답 LOOP_RUN 번째 뒤 −c).
-    PFX_TEACHER_CTX=doubt|blind|route|routegold(수정 98, `tctx_mode`): OPSD 선생님이 학생 문맥에서 이어 읽음 — 모든 행 · 창 [k, n)(k = 열린 디스플레이를 학생이 닫은 뒤, `tctx_k`).
-    PFX_OPSD_NOCUT=1(11-06): 선생님 문맥 모드에서 잘린 행은 KL 창에서 뺀다 · PFX_OPSD_DIR=rev 는 손실 방향(`mc.ref_worker.opsd_kl`) · PFX_GUARD_ABS = 파괴 가드 절대 한계."""
+    r"""SPONT_PFX — 응답 = 고정 앞부분(프롬프트, `mc.trainer.prefix_agent_loop`) 뒤 이어 쓰기. r = 1[앞부분+이어 쓰기의 최종 답 ≡ L](`mc.probe.score` — 새 박스가 없으면 앞부분의 첫 답; L = gold 또는 parquet 다수결 `label`)을 마지막 토큰에 → verl GRPO(같은 앞부분 K 개 = 같은 uid). 앞부분 무게는 **표집**에서만(`trainer.pfx_sampler`, 수정 25). PFX_TRUNC: keep(도중 박스로 채점) · mask(32/32c, 학습에서 제외 — 묶음 통계·손실 분모·KL 밖) · zero(잘린 행 보상 0, 학습에 남김 — 10-22 GRPO 기준선 대조 전용; 28f 의 앞부분 판 실패와 별개). 곱(결과 adv 재배분): PFX_BREAK_W=w(43, 맞은 첫 답 뒤집은 실패 × w). 가산: PFX_REP=c(43, `pfx_rep`, 같은 답 LOOP_RUN 번째 뒤 −c). 선생님: PFX_DISTILL>0 + PFX_OPSD_K=k(`pfx_opsd`), 문맥 = `teacher_heads`. PFX_RLSD=1 = 선생님이 KL 대신 결과 adv 말별 가중(`pfx_rlsd`), =kl = KL 과 가중 둘 다 · PFX_GUARD_ABS = 파괴 가드 절대 한계."""
     from mc.probe import per_problem, score  # noqa: PLC0415
     from mc.trainer import col, decode_active  # noqa: PLC0415
     if outcome_mode() != "group":
         raise ValueError("[MC] SPONT_PFX 는 OUTCOME_MODE=group 전용이다.")
-    nt, lbl = data.non_tensor_batch, label_mode()
+    kn, nt, lbl = knobs(), data.non_tensor_batch, label_mode()
     B, T = data.batch["responses"].shape
+    if kn["cap"] >= T:
+        raise ValueError(f"[MC] PFX_CAP={kn['cap']} ≥ response width {T} — no effect (set RL_PFX/RESP_LEN above it)")
     plen = data.batch["prompts"].shape[-1]
     n_tok = [int(data.batch["attention_mask"][i, plen:].sum()) for i in range(B)]
     texts = decode_active(tok, data)
     pre, lab, pu, gold = (col(nt, k) for k in ("prefix", "label", "problem_uid", "gold"))
     L = [str(g) if lbl == "gold" else str(x) for g, x in zip(gold, lab)]
+    sc = getattr(__import__((m := os.environ["MC_SCORER"].split(":"))[0], fromlist=[m[1]]), m[1]) if os.environ.get("MC_SCORER") else None   # 12-10 code track: MC_SCORER=module:obj (score/first_ok[/batch]) replaces mc.probe.score + the box class
+    score = sc.score if sc else score; getattr(sc, "batch", None) and sc.batch(pre, texts, L)   # noqa: E702 — batch = grade all rows at once (score() then reads its cache)
     a0 = [boxed_answer(p) or "" for p in pre]   # 약속한 첫 답 = 앞부분의 **마지막** 박스(수정 22/23: 앞에 중간 박스 가능, 0925 수리)
     rows: dict[str, list[dict]] = {"": [], "gold_": []}
     for i in range(B):
         for key, ref in (("", L[i]), ("gold_", str(gold[i]))):          # gold_ = 감시 전용
-            cls = "none" if not pre[i] else "right" if grade_answer(a0[i], ref) else "wrong"   # none = 빈 앞부분(GRPO 행, 28h)
+            cls = "none" if not pre[i] else "right" if (sc.first_ok(pre[i], ref) if sc else grade_answer(a0[i], ref)) else "wrong"   # none = 빈 앞부분(GRPO 행, 28h)
             rows[key].append({"uid": str(pu[i]), "cls": cls,
-                              "n_tok": n_tok[i], "trunc": n_tok[i] >= T, **score(pre[i], texts[i], ref)})
-    r = [float(x["final_correct"]) for x in rows[""]]
-    trunc = (os.environ.get("PFX_TRUNC") or "keep").strip().lower()
-    if trunc not in ("keep", "mask", "zero"):
-        raise ValueError(f"[MC] PFX_TRUNC={trunc!r} — keep|mask|zero (loop 42 는 실패로 삭제; zero = 10-22 표준 verl·RLRT GRPO 대조)")
-    cut = [i for i in range(B) if rows[""][i]["trunc"]]   # 상한에서 잘림 = 응답을 끝내지 못함
-    if trunc == "zero":      # 10-22: 표준 verl 처럼 잘린 답 = 보상 0(10-24 PFX_TRUNC_R<0 이면 그 벌) — 묶음 통계·손실에 그대로 남는다(drop 아님)
-        r = [_f("PFX_TRUNC_R", 0.0) if i in cut else x for i, x in enumerate(r)]
-    drop = cut if trunc == "mask" else []
+                              "n_tok": n_tok[i], "trunc": n_tok[i] >= (kn["cap"] if pre[i] and kn["cap"] else T), **score(pre[i], texts[i], ref)})
+    trunc, cut = kn["trunc"], [i for i in range(B) if rows[""][i]["trunc"]]   # 상한에서 잘림 = 응답을 끝내지 못함
+    r, drop = outcome_rewards([float(x["final_correct"]) for x in rows[""]], cut, trunc, kn["trunc_r"], [x["reopen"] for x in rows[""]])
     if drop:                # 수정 32/32c(DAPO overlong filtering): 잘린 행 = 고유 uid(GRPO 묶음 통계 밖) · adv 0 · 손실 마스크 0
         nt["uid"] = np.array([f"{u}#cut{i}" if i in drop else str(u) for i, u in enumerate(nt["uid"])], dtype=object)
     tlr = [[r[i] if t == n_tok[i] - 1 else 0.0 for t in range(int(T))] for i in range(B)]   # 마지막 말에만 결과
@@ -200,50 +228,27 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
             if not (key and name in ("tokens", "trunc")):
                 tel[f"{key}pfx_{name}"] = (sum(per.values()) / len(per)) if per else float("nan")
     credit: dict = {}
-    if (c := _f("PFX_REP", 0.0)) > 0:        # 수정 43 쓸데없는 반복 확인에만 작은 벌(가산)
+    if (c := kn["rep"]) > 0:        # 수정 43 쓸데없는 반복 확인에만 작은 벌(가산)
         tel.update(pfx_rep(loop_points(tok, data, texts, n_tok), n_tok, c, credit, drop))
-    beta, K, tc = _f("PFX_DISTILL", 0.0), int(_f("PFX_OPSD_K", 0)), tctx_mode()   # PFX_FORK(자체 비교군 rlsd|rlrt|sdpo, CH)는 지운 손잡이(11-03 공개 코드로, 11-19 DELETED_KNOBS)
-    if K < 0 or (K and beta <= 0) or (beta > 0 and not K) or (tc and K <= 0) or (os.environ.get("PFX_OPSD_SHUF") == "1" and K <= 0):
-        raise ValueError("[MC] PFX_OPSD_K(수정 93) ≥ 0 · PFX_DISTILL>0 과 함께(가산 증류 단독은 11-19 삭제) — PFX_TEACHER_CTX(수정 98)는 PFX_OPSD_K>0·PFX_DISTILL>0 필요 — PFX_OPSD_SHUF=1 은 PFX_OPSD_K>0 필요")
-    if (os.environ.get("PFX_OPSD_DIR") or "fwd") not in ("fwd", "rev") or (os.environ.get("PFX_OPSD_DIR") == "rev" and not K) or (os.environ.get("PFX_OPSD_NOCUT") == "1" and not tc):
-        raise ValueError("[MC] PFX_OPSD_DIR=fwd|rev(rev 는 PFX_OPSD_K>0 필요) · PFX_OPSD_NOCUT=1 은 PFX_TEACHER_CTX 필요(11-06 절제 손잡이, 무효 레버 금지)")
-    heads, rb = None, {}
-    if tc:      # 수정 98: 선생님 = 학생이 쓴 문맥(doubt: 프롬프트 + 앞부분 + 의심 한 줄) 또는 문제만(blind) — 모든 행 · 창 [k, n)(gold 선택 없음, 잘린 행 포함)
-        probs = col(nt, "problem")
-        route = col(nt, "route_blind") if tc == "route" else [x["cls"] == "wrong" for x in rows[""]] if tc == "routegold" else [tc == "blind"] * B   # routegold: 라벨 기준 틀린 첫 답이면 blind
-        nocut = set(cut) if os.environ.get("PFX_OPSD_NOCUT") == "1" else set()   # 11-06 절제: 잘린 행(상한에서 끊긴 이어쓰기)은 선생님 KL 밖 — 길이 폭주 원인 시험
-        sd = [i for i in range(B) if rows[""][i]["cls"] != "none" and n_tok[i] >= TCTX_MIN and i not in nocut]
-        tel["opsd_cut_skipped"] = float(len(nocut))
-        rb = {i: bool(route[i]) for i in sd}
-        heads = {}
-        for i in sd:                           # (머리 ids, 창 시작 k, 선생님이 읽기 시작하는 말) — doubt: 머리에 y[:k] + 의심 줄을 얹고 y[k:] 를 읽음 · blind: 문제만, y[0:] 를 읽되 창만 [k, n)
-            k = tctx_k(tok, y := [int(x) for x in data.batch["responses"][i, :n_tok[i]]])
-            heads[i] = (fork_head(tok, probs[i] + os.environ.get("PFX_BLIND_NOTE", "").replace("{G}", str(gold[i])), ""), k, 0) if rb[i] else (fork_head(tok, probs[i], pre[i]), k, 0) if tc == "same" else (fork_head(tok, probs[i], pre[i]) + y[:k] + tok.encode(DOUBT.lstrip("\n") if tok.decode(y[:k]).endswith("\n\n") else DOUBT, add_special_tokens=False), k, k)
-    else:
-        sd = ds_rows(rows[""], n_tok, drop, ("wrong",)) if beta > 0 else []   # 수정 97: 학생 틀린 첫 답 행
-    lam, dec = teacher_lam(step), _f("PFX_OPSD_DECAY", 0.0)   # 11-16 선형 감쇠 — 0 이면 선생님 전방 계산도 생략
-    lam = float(lam > 0) if os.environ.get("PFX_MIX") == "1" else lam   # a227 PFX_MIX: kept rows get weight 1, the row mix carries the decay
-    if dec < 0 or (dec and not K) or (os.environ.get("PFX_MIX") == "1" and dec <= 0) or (rlsd := os.environ.get("PFX_RLSD") == "1") and (not tc or os.environ.get("PFX_OPSD_DIR") == "rev" or os.environ.get("PFX_OPSD_SHUF") == "1"):
-        raise ValueError("[MC] PFX_OPSD_DECAY(11-16) ≥ 0 · PFX_OPSD_K>0 필요(PFX_MIX=1 은 DECAY>0 필요) —PFX_RLSD=1(a223)은 PFX_TEACHER_CTX 필요 · OPSD_DIR=rev/OPSD_SHUF 와 안 섞음")
-    bl, tried = blind_scores(trainer, tok, data, nt, pre, texts, sd, n_tok, heads, 0 if rlsd else K) if sd and lam > 0 else ({}, set())
+    beta, K, tc = kn["beta"], kn["K"], kn["tc"]
+    sd, heads, rb = teacher_heads(tok, data, nt, rows[""], n_tok, pre, gold, trainer, step, tc, kn["note"]) if tc else (ds_rows(rows[""], n_tok, drop, ("wrong",)) if beta > 0 else [], None, {})   # 원판: 학생 틀린 첫 답 행(수정 97)
+    lam = teacher_lam(step, kn["dec"])   # 11-16 선형 감쇠 — 0 이면 선생님 전방 계산도 생략
+    lam = float(lam > 0) if kn["mix"] else lam   # PFX_MIX: kept rows get weight 1, the row mix (`mix_keep`) carries the decay
+    bl, tried = blind_scores(trainer, tok, data, nt, pre, texts, sd, n_tok, heads, 0 if kn["rlsd"] == "1" else K) if sd and lam > 0 else ({}, set())
     if K and lam <= 0:
         print(f"[MC][OPSD] step={step} lam=0 (teacher off)", flush=True)
-    elif rlsd:                                   # a223 RLSD 판: 상위 K KL 대신 선생님 표집 말 log p(`rlsd_lp`)와 창 λ(`rlsd_mask`)를 싣고, 결과 adv 크기는 액터가 현재 log p 로 바꾼다(`mc.ref_worker.rlsd_adv`)
-        import torch  # noqa: PLC0415
-        ref = data.batch["responses"]
-        tl, m = torch.zeros(ref.shape), torch.zeros(ref.shape)
-        for i, (j0, j1, lp) in bl.items():
-            s = n_tok[i] - len(lp)                 # 트리 시작(응답 말 번호): blind 0
-            tl[i, j0:j1], m[i, j0:j1] = torch.as_tensor(lp[j0 - s:j1 - s], dtype=torch.float32), RLSD_LAM0 * lam
-        data.batch["rlsd_lp"], data.batch["rlsd_mask"] = tl.to(ref.device), m.to(ref.device)
-        tel.update(ds_rows=float(len(bl)), ds_oom=float(len(tried - bl.keys())), rlsd_lam=RLSD_LAM0 * lam, rlsd_tokens=float((m > 0).sum()))
+    elif kn["rlsd"] == "1":                      # a223 PFX_RLSD=1: teacher = per-token weight of the outcome adv (`pfx_rlsd`), no KL
+        tel.update(pfx_rlsd(data, bl, len(tried - bl.keys()), n_tok, RLSD_LAM0 * lam))
     elif K:                                      # 수정 93 OPSD: 표집 말 크레딧 대신 상위 K 분포 맞춤(손실은 액터 워커, `mc.ref_worker.opsd_loss`)
+        if kn["rlsd"] == "kl":                   # 12-07 PFX_RLSD=kl: the same top-K forward also feeds the per-token adv weight (`topk_sampled_lp`)
+            tel.update(pfx_rlsd(data, topk_sampled_lp(data, bl, n_tok), len(tried - bl.keys()), n_tok, RLSD_LAM0 * lam))
         tel.update(pfx_opsd(data, bl, len(tried - bl.keys()), n_tok, K, lam))
+        if kn["gate"]:                           # 12-08 PFX_OPSD_GATE=outcome: KL only where the group outcome asks for the teacher (`opsd_gate`)
+            tel.update(opsd_gate(data, r, [ix for ix in _groups(nt).values() if ix[0] not in drop], topk_sampled_lp(data, bl, n_tok), n_tok))
         if trainer is not None:                # 보고 줄은 학습(update_actor) 뒤 `MCTrainer._update_actor` 가 찍는다(KL 계기가 그때 나온다)
-            trainer.mc_opsd = (int(tel["ds_rows"]), int(tel["opsd_tokens"]), *((tc, sum(rb[i] for i in bl), sum(not rb[i] for i in bl)) if tc else ()))
-    if (bw := _f("PFX_BREAK_W", 1.0)) != 1.0:   # 수정 43: 맞은 첫 답을 뒤집어 실패 = 결과 벌 × bw(곱) · 11-10: 잘린 행 제외(길이≠망침, zero 에서 잘림에만 ×2 가 걸렸다)
-        pw = tel.setdefault("pfx_weights", {})
-        brk = [i for i in range(B) if rows[""][i]["cls"] == "right" and r[i] <= 0 and n_tok[i] > 0 and i not in cut]
+            trainer.mc_opsd = (int(tel["ds_rows"]), int(tel["opsd_tokens"]), *((tc, sum(rb[i] for i in bl), sum(not rb[i] for i in bl)) if tc else ()), *tel.get("gate_n", ()))
+    if (bw := kn["bw"]) != 1.0:   # 수정 43: 맞은 첫 답을 뒤집어 실패 = 결과 벌 × bw(곱)
+        pw, brk = tel.setdefault("pfx_weights", {}), break_rows(rows[""], r, n_tok, cut)
         pw.update({i: [bw * v for v in pw.get(i, [1.0] * n_tok[i])] for i in brk})
         tel["pfx_break_rows"] = float(len(brk))
     if trunc != "keep":             # 수정 36: 가드는 학습에 들어가는 행만(`pfx_guard`, 옛 키는 비교용으로 그대로)
@@ -255,8 +260,7 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
         tel["pfx_drop"] = drop
     print(f"[MC][PFX] step={step} informative={int(tel['pfx_informative_n'])}/{int(tel['pfx_groups'])} "
           f"fix_rows={int(tel['pfx_fix_rows'])} wrong_rows={int(nw)}/{B} cut={len(cut)} rep={int(tel.get('rep_rows', 0))} "
-          f"break={int(tel.get('pfx_break_rows', 0))}" + (f" online={o['n']} first_acc={o['first_acc']:.3f} online_fallback={o['fallback']} s1_tok_med={o['s1_tok_med']}"
-          if (o := getattr(trainer, "mc_online", None)) else ""), flush=True)
+          f"break={int(tel.get('pfx_break_rows', 0))}", flush=True)
     dump_pfx(step, nt, texts, r, [x["final_correct"] for x in rows["gold_"]], [x["trunc"] for x in rows[""]])
     print(f"[MC][IDS] step={step} idx={','.join(str(i) for i in dict.fromkeys(col(nt, 'problem_idx')))}", flush=True)   # [A151] 스텝별 문제 순서(팔 간 대조)
     _log(step, spec, lbl, tel)
@@ -264,8 +268,7 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
 
 
 def dump_pfx(step, nt, texts, r, gold_ok, trunc) -> None:
-    """스텝마다 `${MC_CKPT_DIR}/pfx_rollouts.jsonl` 에 이어 쓰기 행을 덧붙인다(추가 forward 없음) — 같은 앞부분의
-    고친/못 고친 이어 쓰기를 뒤의 내부 신호(PMI) 진단이 읽는다. resume 으로 다시 돈 스텝은 중복될 수 있다."""
+    """스텝마다 `${MC_CKPT_DIR}/pfx_rollouts.jsonl` 에 이어 쓰기 행을 덧붙인다(추가 forward 없음) — 같은 앞부분의 고친/못 고친 이어 쓰기를 뒤의 내부 신호(PMI) 진단이 읽는다. resume 으로 다시 돈 스텝은 중복될 수 있다."""
     from mc.trainer import col  # noqa: PLC0415
     d = os.environ.get("MC_CKPT_DIR")
     if not d:
@@ -296,8 +299,7 @@ def _log(step, spec: dict, lbl, tel: dict) -> None:
 
 
 def fork_head(tok, problem: str, prefix: str) -> list[int]:
-    """선생님 문맥 ids = 문제 프롬프트 + 약속 앞부분 — 눈 가린 나·선생님 문맥 모드·분석 스크립트 공용.
-    `MC_THINK=1`(11-06): 학생 앞부분은 "<think>\\n…" 으로 열리므로 그 여는 말이 없는 머리(눈 가린 "")에 붙여 같은 모드로 읽힌다."""
+    """선생님 문맥 ids = 문제 프롬프트 + 약속 앞부분 — 눈 가린 나·선생님 문맥 모드·분석 스크립트 공용. `MC_THINK=1`(11-06): 학생 앞부분은 "<think>\\n…" 으로 열리므로 그 여는 말이 없는 머리(눈 가린 "")에 붙여 같은 모드로 읽힌다."""
     from mc import context as ctx  # noqa: PLC0415
     if ctx.think_on() and not prefix.startswith("<think>"):
         prefix = ctx.THINK_OPEN + prefix
@@ -329,11 +331,28 @@ def tctx_k(tok, y: list[int]) -> int:
 
 
 def tctx_mode() -> str:
-    """`PFX_TEACHER_CTX` = doubt|blind|route|routegold|same(비면 꺼짐 = 원판 OPSD; same = 학생 문맥 그대로·쪽지 없음, 통제군). route 는 행의 `route_blind` 가 참이면 blind, 아니면 doubt; routegold 는 라벨 기준 틀린 첫 답이면 blind."""
+    """`PFX_TEACHER_CTX` = doubt|blind|route|same|other(비면 꺼짐 = 원판 OPSD; same = 학생 문맥 그대로·쪽지 없음, 통제군; other = 12-04 위약: blind 인데 같은 배치의 다른 문제). route 는 행의 `route_blind` 가 참이면 blind, 아니면 doubt."""
     m = (os.environ.get("PFX_TEACHER_CTX") or "").strip().lower()
-    if m not in ("", "doubt", "blind", "route", "routegold", "same"):
-        raise ValueError(f"[MC] PFX_TEACHER_CTX={m!r} — doubt|blind|route|routegold|same")
+    if m not in ("", "doubt", "blind", "route", "same", "other"):
+        raise ValueError(f"[MC] PFX_TEACHER_CTX={m!r} — doubt|blind|route|same|other")
     return m
+
+
+def teacher_heads(tok, data, nt, rows, n_tok, pre, gold, trainer, step, tc, note="") -> tuple[list, dict, dict]:
+    r"""PFX_TEACHER_CTX=doubt|blind|route|same|other(수정 98, `tctx_mode`) → (선생님 행, 행 → (머리 ids, 창 시작 k, 읽기 시작 말), 행 → blind 여부). 모든 행 · 창 [k, n)(`tctx_k`, gold 선택 없음, 잘린 행 포함). doubt: 프롬프트 + 앞부분 + y[:k] + 의심 줄 뒤 y[k:] · blind: 문제만(+PFX_BLIND_NOTE), y[0:] · same: 학생 문맥 그대로 · other: blind 인데 같은 배치의 다른 문제(위약, `derange`) · route: 행의 `route_blind`."""
+    from mc.trainer import col  # noqa: PLC0415
+    B, probs, pu = len(rows), col(nt, "problem"), col(nt, "problem_uid")
+    route = col(nt, "route_blind") if tc == "route" else [tc in ("blind", "other")] * B
+    sd = [i for i in range(B) if rows[i]["cls"] != "none" and n_tok[i] >= TCTX_MIN]
+    if tc == "other":
+        m, own = derange([str(u) for u in pu], int(getattr(getattr(trainer, "config", None), "data", {}).get("seed") or 0), step), probs
+        probs = [dict(zip(map(str, pu), own))[m[str(u)]] for u in pu]
+        print(f"[MC][PLACEBO] step={step} rows={len(sd)} differ={sum(probs[i] != own[i] for i in sd) / max(1, len(sd)):.3f}", flush=True)
+    rb, heads = {i: bool(route[i]) for i in sd}, {}
+    for i in sd:
+        k = tctx_k(tok, y := [int(x) for x in data.batch["responses"][i, :n_tok[i]]])
+        heads[i] = (fork_head(tok, probs[i] + note.replace("{G}", str(gold[i])), ""), k, 0) if rb[i] else (fork_head(tok, probs[i], pre[i]), k, 0) if tc == "same" else (fork_head(tok, probs[i], pre[i]) + y[:k] + tok.encode(DOUBT.lstrip("\n") if tok.decode(y[:k]).endswith("\n\n") else DOUBT, add_special_tokens=False), k, k)
+    return sd, heads, rb
 
 
 DS_FRONT = 16   #: 수정 51 — 앞 말 보호(«Wait, let me…» 구조 인공물)
@@ -352,9 +371,7 @@ def ds_span(tok, texts, data, n_tok, i) -> tuple[int, int]:
 
 
 def blind_scores(trainer, tok, data, nt, pre, texts, idx, n_tok, heads: dict | None = None, topk: int = 0) -> tuple[dict, set]:
-    r"""눈 가린 나(수정 51) 채점 — 행 i → (j0, j1, log π_ref(y_t | 문제 + FACT_TMPL(X)) 말 목록; 수정 74 policy 는 11-19 삭제), X = 앞부분의 답.
-    `heads`(수정 98) = 행 → (선생님 문맥 ids, 창 시작 k, 읽기 시작 r0)(기본 머리 대신; 그 행은 y[r0:] 를 읽고 창은 [k, n)). `topk`(수정 93) > 0 이면 목록 대신 (ids[m, K] int, log p[m, K]) — 트리 시작(응답 말 n−m)부터.
-    둘째 값 = 요청한 행(oom 계기)."""
+    r"""눈 가린 나(수정 51) 채점 — 행 i → (j0, j1, log π_ref(y_t | 문제 + FACT_TMPL(X)) 말 목록; 수정 74 policy 는 11-19 삭제), X = 앞부분의 답. `heads`(수정 98) = 행 → (선생님 문맥 ids, 창 시작 k, 읽기 시작 r0)(기본 머리 대신; 그 행은 y[r0:] 를 읽고 창은 [k, n)). `topk`(수정 93) > 0 이면 목록 대신 (ids[m, K] int, log p[m, K]) — 트리 시작(응답 말 n−m)부터. 둘째 값 = 요청한 행(oom 계기)."""
     from mc import context as ctx  # noqa: PLC0415
     from mc.trainer import col, ref_tree_score  # noqa: PLC0415
     probs, spans, trees = col(nt, "problem"), [], []
@@ -369,28 +386,54 @@ def blind_scores(trainer, tok, data, nt, pre, texts, idx, n_tok, heads: dict | N
 
 
 def pfx_opsd(data, bl: dict, n_oom: int, n_tok, K: int, lam: float = 1.0) -> dict:
-    r"""수정 93 OPSD(On-Policy Self-Distillation, arXiv 2601.18734) — 옛 `pfx_distill`(11-19 삭제)과 같은 행·창·선생님(눈 가린 나, 정답 쪽지 없음)이되 표집한 말 하나의
-    크레딧(c_t) 대신 말마다 선생님 상위 K 분포를 배치에 싣는다: `opsd_ids` [B, T, K] int32 · `opsd_lp` [B, T, K] fp16(선생님 log p) · `opsd_mask` [B, T]
-    (창 안 1). 손실 λ·Σ_창 KL(p̂_T‖p_S)/(응답 말 수)는 액터 워커가 더한다(`mc.ref_worker.opsd_loss`). 결과 GRPO adv 는 그대로 — 가산 크레딧 없음."""
+    r"""수정 93 OPSD(On-Policy Self-Distillation, arXiv 2601.18734) — 옛 `pfx_distill`(11-19 삭제)과 같은 행·창·선생님(눈 가린 나, 정답 쪽지 없음)이되 표집한 말 하나의 크레딧(c_t) 대신 말마다 선생님 상위 K 분포를 배치에 싣는다: `opsd_ids` [B, T, K] int32 · `opsd_lp` [B, T, K] fp16(선생님 log p) · `opsd_mask` [B, T] (창 안 1). 손실 λ·Σ_창 KL(p̂_T‖p_S)/(응답 말 수)는 액터 워커가 더한다(`mc.ref_worker.opsd_loss`). 결과 GRPO adv 는 그대로 — 가산 크레딧 없음."""
     import torch  # noqa: PLC0415
     ref = data.batch["responses"]
     B, T = ref.shape
     ids, lp, m = torch.zeros(B, T, K, dtype=torch.int32), torch.zeros(B, T, K, dtype=torch.float16), torch.zeros(B, T)
     for i, (j0, j1, (ti, tl)) in bl.items():
-        s, q = n_tok[i] - len(ti), random.Random(1009 * i + j1 - j0).sample(range(j1 - j0), j1 - j0) if os.environ.get("PFX_OPSD_SHUF") == "1" else list(range(j1 - j0))   # s = 트리 시작(응답 말 번호): 0(원판·blind·same)/k(doubt) · q = 위약(PFX_OPSD_SHUF=1): 행 창 안 선생님 (ids, logp) 쌍을 말 자리끼리 섞음
-        ids[i, j0:j1], lp[i, j0:j1], m[i, j0:j1] = ti[j0 - s:j1 - s][q].int(), tl[j0 - s:j1 - s][q].half(), lam
+        s = n_tok[i] - len(ti)   # 트리 시작(응답 말 번호): 0(원판·blind·same)/k(doubt)
+        ids[i, j0:j1], lp[i, j0:j1], m[i, j0:j1] = ti[j0 - s:j1 - s].int(), tl[j0 - s:j1 - s].half(), lam
     data.batch["opsd_ids"], data.batch["opsd_lp"], data.batch["opsd_mask"] = ids.to(ref.device), lp.to(ref.device), m.to(ref.device)
-    if os.environ.get("PFX_OPSD_DIR") == "rev":   # 11-06: 역 KL 의 선생님 나머지 칸 log(1 − Σ_K p) 를 fp32 로(fp16 lp 로 빼면 잡음, Opus 검토)
-        rest = torch.zeros(B, T)
-        for i, (j0, j1, (ti, tl)) in bl.items():
-            s = n_tok[i] - len(ti)
-            q = random.Random(1009 * i + j1 - j0).sample(range(j1 - j0), j1 - j0) if os.environ.get("PFX_OPSD_SHUF") == "1" else list(range(j1 - j0))   # 위약과 같은 섞기(ids·lp 와 짝 유지)
-            rest[i, j0:j1] = torch.log1p(-torch.logsumexp(tl[j0 - s:j1 - s].float(), -1).exp().clamp(max=1 - 1e-6))[q]
-        data.batch["opsd_rest"] = rest.to(ref.device)
     return {"ds_rows": float(len(bl)), "ds_oom": float(n_oom), "opsd_tokens": float((m > 0).sum()), "opsd_lam": lam}
 
 
-RLSD_LAM0 = 0.5   #: a223 — 공개 RLSD 팔 rlsd_lambda_init(a153_pub_train.sh rlsd; ε_w .2 는 `mc.ref_worker.RLSD_EPS`)
+def topk_sampled_lp(data, bl: dict, n_tok) -> dict:
+    """PFX_RLSD=kl: top-K rows (j0, j1, (ids, lp)) → `pfx_rlsd` rows (j0, j1, lp list) of the sampled tokens; a token outside the top K gets the smallest of the K log p's (an upper bound on its true log p)."""
+    hit = lambda i, ti: ti.long() == data.batch["responses"][i, n_tok[i] - len(ti):n_tok[i]].cpu().long()[:, None]   # noqa: E731
+    return {i: (j0, j1, tl.float().gather(1, h.int().argmax(1, keepdim=True))[:, 0].where(h.any(1), tl.float().min(1).values).tolist()) for i, (j0, j1, (ti, tl)) in bl.items() for h in [hit(i, ti)]}
+
+
+def opsd_gate(data, r: list, gix: list, slp: dict, n_tok) -> dict:
+    """PFX_OPSD_GATE=outcome (12-08), per GRPO group gix (uid rows; PFX_TRUNC=mask cut rows left out; mixed = `informative`, > 1 distinct r): all r > .5 → `opsd_mask` 0 · all r ≤ .5 → KL as is · mixed → `gate_sign` [B, T] = sign(r − group mean) (= 0 → mask 0) and `gate_lp` [B, T] = teacher log p of the sampled token (slp = `topk_sampled_lp`); the actor keeps a KL token only where sign·(lp_T − lp_S) > 0 (`mc.ref_worker.opsd_loss`)."""
+    import torch  # noqa: PLC0415
+    m, n = data.batch["opsd_mask"], [0, 0, 0]
+    sg, tl = torch.zeros(m.shape), torch.zeros(m.shape)
+    for ix in gix:
+        v = [r[i] for i in ix]; mu, k = sum(v) / len(v), 2 if len(set(v)) > 1 else int(v[0] <= 0.5)   # noqa: E702
+        n[k] += 1
+        for i in ix:
+            sg[i] = s = (r[i] > mu) - (r[i] < mu) if k == 2 else 0
+            m[i] *= float(k == 1 or s != 0)
+    for i, (j0, j1, lp) in slp.items():
+        tl[i, j0:j1] = torch.as_tensor(lp[j0 - n_tok[i] + len(lp):j1 - n_tok[i] + len(lp)], dtype=torch.float32)
+    data.batch["gate_sign"], data.batch["gate_lp"] = sg.to(m.device), tl.to(m.device)
+    return {"gate_n": tuple(n)}
+
+
+RLSD_LAM0 = 0.5   #: a223 — published RLSD rlsd_lambda_init: m = .5 × λ (λ = 1 without PFX_OPSD_DECAY → m constant)
+
+
+def pfx_rlsd(data, bl: dict, n_oom: int, n_tok, m0: float) -> dict:
+    r"""PFX_RLSD=1 (a223, ported 12-06): instead of the top-K KL, ship the blind teacher's log p of each sampled token (`rlsd_lp` [B, T]) and the weight m (`rlsd_mask` [B, T], m0 inside the window [k, n), 0 outside); the actor rescales the outcome adv per token (`mc.ref_worker.rlsd_adv`)."""
+    import torch  # noqa: PLC0415
+    ref = data.batch["responses"]
+    tl, m = torch.zeros(ref.shape), torch.zeros(ref.shape)
+    for i, (j0, j1, lp) in bl.items():
+        s = n_tok[i] - len(lp)   # tree start (response token): blind 0
+        tl[i, j0:j1], m[i, j0:j1] = torch.as_tensor(lp[j0 - s:j1 - s], dtype=torch.float32), m0
+    data.batch["rlsd_lp"], data.batch["rlsd_mask"] = tl.to(ref.device), m.to(ref.device)
+    return {"ds_rows": float(len(bl)), "ds_oom": float(n_oom), "rlsd_lam": m0, "rlsd_tokens": float((m > 0).sum())}
 
 
 def same_ans(a: str, b: str) -> bool:
@@ -420,8 +463,7 @@ def loop_points(tok, data, texts, n_tok) -> dict:
 
 
 def pfx_rep(lp: dict, n_tok, c: float, credit: dict, drop: list) -> dict:
-    r"""수정 43 — 이어쓰기마다 반복 자리(`loop_points`) 뒤 토큰에만 −c 가산(끝낸 행·잘린 행 모두: 잘린 행이 벌을 피하는 구멍(H4c 실패 원인)을
-    막고, 행 전체 벌(L 실패 원인) 대신 반복 구간만). 잘린(drop) 행은 결과 adv 0 이지만 그 구간은 손실에 남긴다(`pfx_keep_from`)."""
+    r"""수정 43 — 이어쓰기마다 반복 자리(`loop_points`) 뒤 토큰에만 −c 가산(끝낸 행·잘린 행 모두: 잘린 행이 벌을 피하는 구멍(H4c 실패 원인)을 막고, 행 전체 벌(L 실패 원인) 대신 반복 구간만). 잘린(drop) 행은 결과 adv 0 이지만 그 구간은 손실에 남긴다(`pfx_keep_from`)."""
     for i, j0 in lp.items():
         credit[i] = (j0, [-c] * (n_tok[i] - j0))
     share = [(n_tok[i] - j0) / n_tok[i] for i, j0 in lp.items()]

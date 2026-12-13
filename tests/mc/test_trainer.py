@@ -70,13 +70,12 @@ def test_tree_inputs_mask_and_padding():
 
 
 def test_worker_env_keys_cover_every_live_knob_and_ray_env_carries_set_vars(monkeypatch):
-    """Ray 워커는 드라이버 env 를 상속하지 않는다 — 손잡이를 빼먹으면 팔이 조용히 대조군이
-    된다(이 저장소에 두 번 있던 사고). SPONT_PFX 만 남은 뒤(0925)의 live 손잡이만 남는다."""
+    """Ray 워커는 드라이버 env 를 상속하지 않는다 — 손잡이를 빼먹으면 팔이 조용히 대조군이 된다(이 저장소에 두 번 있던 사고). SPONT_PFX 만 남은 뒤(0925)의 live 손잡이만 남는다."""
     for k in ("LABEL", "MC_CKPT_DIR", "PROMPT_VARIANT", "OUTCOME_MODE", "PFX_WEIGHT_KEY", "PFX_TRUNC",
               "PFX_FORK", "PFX_REP", "PFX_BREAK_W", "PFX_TEACHER_CTX", "PFX_OPSD_K", "PFX_OPSD_COEF", "PFX_OPSD_DECAY", "PFX_OPSD_SHUF"):
         assert k in T.WORKER_ENV_KEYS
     for k in ("W_PMI", "W_PMI2", "SCORE_ALPHA_POS", "SCORE_ALPHA_NEG", "DECISION_TOKENS", "ZONE_SCALE",
-              "BETA_FIRST", "OPT_GRADE", "W_DISTILL", "MC_TEACHER_PATH", "T2_LEN", "PFX_CHECK_COST", "PFX_RIGHT_SHARE", "PFX_FIN", "PFX_OUTCOME", "MC_DUMP_ADV"):
+              "BETA_FIRST", "OPT_GRADE", "W_DISTILL", "T2_LEN", "PFX_CHECK_COST", "PFX_RIGHT_SHARE", "PFX_FIN", "PFX_OUTCOME", "MC_DUMP_ADV"):
         assert k not in T.WORKER_ENV_KEYS
     assert "PFX_WEIGHT_KEY" not in T._ray_env()          # 실린 키도 설정된 것만(미설정 ≠ 빈 문자열)
     monkeypatch.setenv("PFX_WEIGHT_KEY", "sample_weight")
@@ -86,8 +85,7 @@ def test_worker_env_keys_cover_every_live_knob_and_ray_env_carries_set_vars(monk
 
 
 def test_compute_reward_colocate_fallback_returns_rm_scores_shape():
-    """실제 경로에서는 이 오버라이드가 호출되지 않는다(rm_scores 가 agent-loop 에서 먼저
-    채워진다) — 여기서는 zero-fallback 안전망 자체의 모양만 고정한다."""
+    """실제 경로에서는 이 오버라이드가 호출되지 않는다(rm_scores 가 agent-loop 에서 먼저 채워진다) — 여기서는 zero-fallback 안전망 자체의 모양만 고정한다."""
     pytest.importorskip("verl")
     MCTrainer = T.build_trainer_cls()
     out = MCTrainer._compute_reward_colocate(object.__new__(MCTrainer), type("B", (), {"batch": {"responses": torch.zeros(3, 5, dtype=torch.long)}})())
@@ -95,9 +93,7 @@ def test_compute_reward_colocate_fallback_returns_rm_scores_shape():
 
 
 def test_ray_init_kwargs_pin_num_cpus_and_timeouts():
-    """2026-09-21 사고: num_cpus 미지정 → Ray 가 124코어만큼 워커를 선기동 → sitecustomize 가
-    워커마다 NFS 에서 torch/verl 을 import → 116개가 등록 타임아웃(60s)에 걸려 죽고 main_task
-    가 영원히 스케줄되지 않았다. 세 겹의 방어를 코드로 고정한다(중단 rc 75 = 큐가 재시도 안 함)."""
+    """2026-09-21 사고: num_cpus 미지정 → Ray 가 124코어만큼 워커를 선기동 → sitecustomize 가 워커마다 NFS 에서 torch/verl 을 import → 116개가 등록 타임아웃(60s)에 걸려 죽고 main_task 가 영원히 스케줄되지 않았다. 세 겹의 방어를 코드로 고정한다(중단 rc 75 = 큐가 재시도 안 함)."""
     from types import SimpleNamespace as NS
     kw = T.ray_init_kwargs()
     assert kw["num_cpus"] == 16                       # 기본 agent.num_workers=8 + 여유
@@ -114,9 +110,7 @@ def test_ray_init_kwargs_pin_num_cpus_and_timeouts():
 
 
 def test_run_sh_never_selects_bitsandbytes_even_with_slim_paged(tmp_path):
-    """2026-09-21 연기시험 실패: 잡 cmd 의 `PAGED=1 SLIM=1` 이 옛 런처 관례대로 8비트
-    옵티마이저를 골라 `build_optimizer` 에서 `ImportError: bitsandbytes.optim` 으로 죽었다
-    (verl09 env 에 그 패키지가 없고 env 는 바꿀 수 없다). 손잡이를 없앴음을 고정한다."""
+    """2026-09-21 연기시험 실패: 잡 cmd 의 `PAGED=1 SLIM=1` 이 옛 런처 관례대로 8비트 옵티마이저를 골라 `build_optimizer` 에서 `ImportError: bitsandbytes.optim` 으로 죽었다 (verl09 env 에 그 패키지가 없고 env 는 바꿀 수 없다). 손잡이를 없앴음을 고정한다."""
     env = dict(os.environ, SLIM="1", PAGED="1", CKPT_DIR=str(tmp_path / "ckpt"))   # 실제 체크포인트 자리에 mkdir 금지
     cmd = run_sh(env, "3").stdout.split("exact train command:")[1]
     assert "bitsandbytes" not in cmd and "8bit" not in cmd.lower()
@@ -127,9 +121,7 @@ def test_run_sh_never_selects_bitsandbytes_even_with_slim_paged(tmp_path):
 
 
 def test_check_prompt_lengths_dies_on_overlong(tmp_path, monkeypatch):
-    """verl 은 `max_prompt_length` 를 넘는 행을 **조용히 버린다**(overlong 필터) — 학습 풀의
-    프롬프트가 max 1,891 · p99 1,079 인데 판을 1024 로 두면 가장 어려운 문제만 표본에서
-    사라진다(0921 측정 오류). 조용한 필터 대신 발사 자리에서 죽어야 한다."""
+    """verl 은 `max_prompt_length` 를 넘는 행을 **조용히 버린다**(overlong 필터) — 학습 풀의 프롬프트가 max 1,891 · p99 1,079 인데 판을 1024 로 두면 가장 어려운 문제만 표본에서 사라진다(0921 측정 오류). 조용한 필터 대신 발사 자리에서 죽어야 한다."""
     from mc.context import SOLVE_MATH_OPT
     f = tmp_path / "train.parquet"
     probs = ["q", "qq", "q" * 5000]
@@ -151,10 +143,7 @@ def test_check_prompt_lengths_dies_on_overlong(tmp_path, monkeypatch):
 
 
 def test_fill_verl_defaults_fills_missing_rollout_keys():
-    """verl 0.9 는 rollout.disaggregation 같은 키를 raw DictConfig 에서 직접 읽는데
-    우리 config 는 `defaults:` 없는 단독 yaml 이라 이 키들이 없다(ConfigAttributeError,
-    LLMServerManager.__init__). fill_verl_defaults 가 verl 완전판 기본값으로 채우되
-    우리 값은 그대로 살아남아야 한다."""
+    """verl 0.9 는 rollout.disaggregation 같은 키를 raw DictConfig 에서 직접 읽는데 우리 config 는 `defaults:` 없는 단독 yaml 이라 이 키들이 없다(ConfigAttributeError, LLMServerManager.__init__). fill_verl_defaults 가 verl 완전판 기본값으로 채우되 우리 값은 그대로 살아남아야 한다."""
     pytest.importorskip("verl")
     from omegaconf import OmegaConf
     cfg = OmegaConf.load(ROOT / "configs" / "countdown_6arm.yaml")
@@ -180,8 +169,7 @@ def test_no_gpu_visible_in_tests():
 
 
 def test_tree_score_per_token_and_topk_and_opsd_report(monkeypatch, capsys):
-    """수정 28: per_token 이면 블록마다 대상 토큰별 log p — 합 = 블록 점수, 길이 = 대상 수. 수정 93: topk 면 블록마다 (ids [m,K] int32, log p [m,K]) —
-    내림차순 · 질량 ≤ 1 · 표집 말이 상위에 있으면 per_token 값과 같다. 보고 줄 = 워커 계기의 비."""
+    """수정 28: per_token 이면 블록마다 대상 토큰별 log p — 합 = 블록 점수, 길이 = 대상 수. 수정 93: topk 면 블록마다 (ids [m,K] int32, log p [m,K]) — 내림차순 · 질량 ≤ 1 · 표집 말이 상위에 있으면 per_token 값과 같다. 보고 줄 = 워커 계기의 비."""
     from types import SimpleNamespace as NS
     m, g = tiny_lm(), torch.Generator().manual_seed(3)
     prefix = torch.randint(1, 128, (40,), generator=g).tolist()
@@ -215,21 +203,32 @@ def test_run_sh_pfx_lineage_suffixes(tmp_path):
     assert lineage(MC_THINK="1") == "mc_SPONT_PFX_gold_s2_r4096_think_p1333sw" and "enable_thinking=true" in sh({**base, "MC_THINK": "1"})   # 11-06 생각 모드
     assert lineage(PFX_TRUNC="mask", PFX_BREAK_W="2", PFX_REP="0.25") == "mc_SPONT_PFX_gold_s2_r4096_tm_bw2_rp0.25_p1333sw"
     assert lineage(PFX_TRUNC="zero", PFX_BREAK_W="2", PFX_REP="0.25") == "mc_SPONT_PFX_gold_s2_r4096_t0_bw2_rp0.25_p1333sw"   # 10-22 GRPO 잘린 답 = 0 대조
-    assert lineage(PFX_REP="0.25", PFX_DISTILL="0.5", PFX_DISTILL_SHUF="1", KL_COEF="0.05") == "mc_SPONT_PFX_gold_s2_r4096_rp0.25_ds0.5x_kl0.05_p1333sw"   # 수정 55 위약
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_OPSD_COEF="2", KL_COEF="0") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32l2_kl0_p1333sw"   # 수정 93: 메인(원래 눈 가린 선생님 + 상위 K)
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_p1333sw" and lineage(PFX_DISTILL="0.5", PFX_OPSD_K="100", PFX_OPSD_DECAY="30") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K100dc30_p1333sw"
-    assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="100", PFX_OPSD_DECAY="30", PFX_MIX="1") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K100dc30mix_p1333sw"   # a227
-    assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="doubt", KL_COEF="0") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcdoubt_kl0_p1333sw" and lineage(PFX_DISTILL="0.5", PFX_OPSD_K="100", PFX_TEACHER_CTX="blind", KL_COEF="0", PFX_RLSD="1") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K100_tcblind_kl0_rlsd_p1333sw"      # 수정 98 · a223
+    assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="doubt", KL_COEF="0") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcdoubt_kl0_p1333sw"      # 수정 98
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="route") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcroute_p1333sw"
-    assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="same") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcsame_p1333sw" and lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_OPSD_SHUF="1") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32sh_p1333sw"   # 통제군·위약 계보
+    assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="same") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcsame_p1333sw"   # 통제군 계보
+    assert lineage(PFX_TEACHER_CTX="blind", KL_COEF="0", PFX_RLSD="1") == "mc_SPONT_PFX_gold_s2_r4096_tcblind_kl0_rlsd_p1333sw" and lineage(PFX_RLSD="1", PFX_RLSD_EPS="0.5") == "mc_SPONT_PFX_gold_s2_r4096_rlsde0.5_p1333sw" and lineage(PFX_RLSD="kl", PFX_RLSD_EPS="0.5") == "mc_SPONT_PFX_gold_s2_r4096_rlsdkle0.5_p1333sw"
+    assert r"checkpoint.load_contents=\[model\]" in sh({**base, "CKPT_LOAD": "[model]"}) and "load_contents" not in sh(base)   # launcher: start from a kept model
     for k in ("PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACHER"):
         bad = run_sh({**base, k: "4"})
         assert bad.returncode == 1 and "지운 손잡이" in bad.stderr                                                                             # 지운 손잡이(수정 48·91·92)는 발사 전에 거부
     assert lineage(PFX_TRUNC="mask", PFX_BREAK_W="2", PFX_REP="0.25", PFX_DISTILL="0.5", KL_COEF="0.05") == "mc_SPONT_PFX_gold_s2_r4096_tm_bw2_rp0.25_ds0.5_kl0.05_p1333sw"   # 확정 방법(65b)
-    assert lineage(PFX_FORK="rlrt", KL_COEF="0", CLIP_HIGH="0.28", MINI_BATCH="32") == "mc_SPONT_PFX_gold_s2_r4096_forkrlrt_kl0_chi0.28_mb32_p1333sw"   # 수정 70 RLRT 세팅
+    assert lineage(KL_COEF="0", CLIP_HIGH="0.28", MINI_BATCH="32") == "mc_SPONT_PFX_gold_s2_r4096_kl0_chi0.28_mb32_p1333sw"   # 수정 70
     assert "actor_rollout_ref.actor.kl_loss_coef=0.05" in sh({**base, "KL_COEF": "0.05"}) and "kl_loss_coef" not in sh(base)
     assert "++data.shuffle=False" in sh({**base, "DATA_SHUFFLE": "False"}) and "data.shuffle" not in sh(base)   # [A151] 순서대로 한 번
 
+
+def test_mc_teacher_path_is_live_and_names_its_lineage(tmp_path, monkeypatch):
+    """12-08: MC_TEACHER_PATH (frozen ref/teacher weights only) is accepted again, forwarded to Ray workers, tags the lineage `_tw<md5[:6]>`; unset = old name."""
+    from mc import train_hook as H
+    monkeypatch.setenv("MC_TEACHER_PATH", "/m/teacher")
+    assert "MC_TEACHER_PATH" not in H.DELETED_KNOBS and H.outcome_mode() == "group" and "MC_TEACHER_PATH" in T.WORKER_ENV_KEYS
+    base = {k: v for k, v in os.environ.items() if k != "MC_TEACHER_PATH"} | dict(PROMPT_VARIANT="plain", LR_SCHED="constant", LABEL="gold", TAG="p1333sw", CKPT_DIR=str(tmp_path / "ck"))
+    lin = lambda **kw: re.search(r"LINEAGE=(\S+)", run_sh({**base, **kw}).stdout).group(1)  # noqa: E731
+    tw = subprocess.run("printf %s /m/teacher | md5sum | cut -c1-6", shell=True, capture_output=True, text=True).stdout.strip()
+    assert lin() == "mc_SPONT_PFX_gold_s2_r4096_p1333sw" and lin(MC_TEACHER_PATH="") == lin() and lin(MC_TEACHER_PATH="/m/teacher") == f"mc_SPONT_PFX_gold_s2_r4096_tw{tw}_p1333sw"
+    assert lin(MC_THINK="1", MC_TEACHER_PATH="/m/teacher") == f"mc_SPONT_PFX_gold_s2_r4096_think_tw{tw}_p1333sw" != lin(MC_THINK="1", MC_TEACHER_PATH="/m/other")
 
 def test_run_sh_refuses_resume_with_changed_env(tmp_path):
     """0926: 계보 이름에 없는 손잡이(LR 등)가 바뀌면 같은 체크포인트를 잇지 않는다(RUN_ENV.txt 대조, 드라이런도)."""
@@ -242,8 +241,7 @@ def test_run_sh_refuses_resume_with_changed_env(tmp_path):
 
 
 def test_check_prompt_lengths_takes_pool_prompt_column_per_variant(tmp_path, monkeypatch):
-    """pool 이 굽는 `prompt` 컬럼(`build_math_prompt(q, PROMPT_VARIANT)`)을 트레이너 관문이 받는다 — 구운 변형 = 손잡이일 때만 통과.
-    Gemma(plain_user): 첫 메시지가 user(문제+지시) — 그 배치로 구운 행만 통과, system 배치 행은 fail-closed."""
+    """pool 이 굽는 `prompt` 컬럼(`build_math_prompt(q, PROMPT_VARIANT)`)을 트레이너 관문이 받는다 — 구운 변형 = 손잡이일 때만 통과. Gemma(plain_user): 첫 메시지가 user(문제+지시) — 그 배치로 구운 행만 통과, system 배치 행은 fail-closed."""
     import inspect
 
     from mc import pool as P

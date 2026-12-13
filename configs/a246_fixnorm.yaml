@@ -1,0 +1,11 @@
+# a246 (12-05): S1xfixnorm = countdown_6arm, but the actor loss (policy term and, via mc/ref_worker.py opsd_loss, the teacher KL term) is
+# summed over tokens and divided by a fixed constant (Dr. GRPO, arXiv 2503.20783): per mini-batch = sum / (rows x 7168), 7168 = RESP_LEN.
+# Baseline token-mean divides by the realised token count of the mini-batch. Stage A grads are clipped (norm 3-15 > 1); stage B (norm .25-.56)
+# is not, so this arm also scales the stage-B step by mean_len/7168 (about .6 at step 11, .9 at step 20).
+defaults:
+  - countdown_6arm
+  - _self_
+actor_rollout_ref:
+  actor:
+    loss_agg_mode: seq-mean-token-sum-norm
+    loss_scale_factor: 7168

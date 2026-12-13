@@ -14,6 +14,9 @@
 # General hyperparameters = OURS (lr 1e-6 constant, std-norm on, ...); only method-defining parts stay original (docs/paper_notes/baselines_config_1029.md). Reward = OUR grader (a130_reward.py).
 # Resume: same command (trainer.resume_mode=auto). Checkpoints: actor weights kept at steps 10 20 40 60 100, optimizer only in the latest.
 # [A130 10-30] sdpo_ema = sdpo with EMA teacher rate 0.05 (official lasgroup/SDPO); rlsd_paper = rlsd with the paper's teacher text and teacher<-actor hard sync every 10 steps (config rlsd_paper.yaml).
+# [a267 12-13] PUB_LR=<lr> -> actor_rollout_ref.actor.optim.lr (unset = 1e-6 = the old command byte for byte); for SDPO's public value 1e-5 (sdpo.yaml, RLRT Table 5).
+# [a266 12-12] PUB_WARMUP=N -> actor_rollout_ref.actor.optim.lr_warmup_steps=N (public run scripts: 10); unset/0 = the old command byte for byte. [a266b] PUB_RIS / PUB_STDNORM likewise (unset = old command).
+# [a268 12-13] ARM=opsd (On-Policy Self-Distillation, the a218 way): sdpo loss path, frozen initial teacher, every row's demonstration = fixed reference from OPSD_REFS=<json> (required, built by a268_opsd_data.py); other arms unset OPSD_REF_JSON.
 # PRINT_CMD=1: print the trainer command and exit (no dirs created, nothing deleted, no job).
 # [A130 10-30b] SMOKE_STEPS=N (default 2) sets the smoke length (resume test); A130_EXTRA="k=v k=v" appends hydra overrides; teacher_ema.pt (EMA teacher of sdpo_ema) is stripped from non-latest steps like optim_*.
 # SMOKE=1: 2 steps of 4 prompts (SMOKE_TB), no save (SMOKE_SAVE=1 saves at step 2 to test the eval loader). Console log only; no wandb/git/HF.
@@ -31,14 +34,14 @@ if [ "${PRINT_CMD:-0}" != 1 ]; then mkdir -p "$CKPT" "$D/logs"; [ "$SMOKE" = 1 ]
 
 # ---- method-specific values: exactly their scripts / Table 5 (rlrt: instruct script; others: base / R1 scripts, no instruct script exists) ----
 SDCFG=(); EXTRA=(); CONFIG=baseline_grpo
-case "$ARM" in sdpo|rlsd|rlrt|rlsd_paper)   # frozen initial policy as teacher (their actor.yaml teacher_update_rate 0.0; RLRT Table 5)
+case "$ARM" in sdpo|rlsd|rlrt|rlsd_paper|opsd)   # frozen initial policy as teacher (their actor.yaml teacher_update_rate 0.0; RLRT Table 5)
   SDCFG=(actor_rollout_ref.actor.self_distillation.teacher_update_rate=0.0 actor_rollout_ref.actor.self_distillation.include_environment_feedback=False) ;;
   sdpo_ema)   # [A130 ADDED] official SDPO actor.yaml / paper Table 12: EMA teacher, rate 0.05
   SDCFG=(actor_rollout_ref.actor.self_distillation.teacher_update_rate=0.05 actor_rollout_ref.actor.self_distillation.include_environment_feedback=False) ;; esac
 case "$ARM" in
   grpo)    ;;                                                  # baseline_grpo.yaml: std-norm off, no teacher
   grpo_eb) EXTRA=(actor_rollout_ref.actor.eb_alpha=0.4 actor_rollout_ref.actor.eb_kappa=2.0) ;;   # [A130 ADDED] 2506.14758 eq.5-6 advantage shaping
-  sdpo|sdpo_ema) CONFIG=sdpo                                # JSD 0.5, top-K 100, is_clip 2 (sdpo.yaml)
+  sdpo|sdpo_ema|opsd) CONFIG=sdpo                                # JSD 0.5, top-K 100, is_clip 2 (sdpo.yaml)
            EXTRA=(actor_rollout_ref.actor.self_distillation.distillation_topk=100 actor_rollout_ref.actor.self_distillation.alpha=0.5
                   actor_rollout_ref.actor.self_distillation.dont_reprompt_on_self_success=True) ;;
   rlsd|rlsd_paper) CONFIG=rlsd; if [ "$ARM" = rlsd_paper ]; then CONFIG=rlsd_paper; fi   # [A130] rlsd_paper.yaml: paper teacher text + teacher_sync_interval 10
@@ -52,7 +55,7 @@ case "$ARM" in
   *) echo "[a130] FATAL: ARM=$ARM" >&2; exit 1 ;;
 esac
 
-case "$ARM" in sdpo|sdpo_ema|rlrt) [ -z "${RESP_LEN:-}" ] || EXTRA+=(actor_rollout_ref.actor.self_distillation.max_reprompt_len=$(( RESP_LEN + 6144 > 22528 ? RESP_LEN + 6144 : 22528 )))   # [a176]
+case "$ARM" in sdpo|sdpo_ema|rlrt|opsd) [ -z "${RESP_LEN:-}" ] || EXTRA+=(actor_rollout_ref.actor.self_distillation.max_reprompt_len=$(( RESP_LEN + 6144 > 22528 ? RESP_LEN + 6144 : 22528 )))   # [a176]
   [ "${PUB_THINK:-false}" != true ] || EXTRA+=(actor_rollout_ref.actor.self_distillation.remove_thinking_from_demonstration=True) ;; esac   # [a176] their option for thinking models: demo = text after </think>
 if [ -n "${A130_EXTRA:-}" ]; then read -ra _xo <<<"$A130_EXTRA"; EXTRA+=("${_xo[@]}"); fi   # [A130] extra hydra overrides (smoke tests); empty = unchanged
 
@@ -65,6 +68,8 @@ if [ "${PRINT_CMD:-0}" != 1 ]; then mkdir -p "$TMPDIR" "$TORCHINDUCTOR_CACHE_DIR
 unset RAY_ADDRESS VLLM_ATTENTION_BACKEND || true
 export VLLM_USE_V1=1 PYTHONUNBUFFERED=1 RAY_enable_worker_prestart=0 RAY_prestart_worker_first_driver=0
 export WORKSPACE_DIR=$SD TASK=data/math CKPT_DIR=$D/checkpoints/pub EXPERIMENT=$LINEAGE WANDB_PROJECT=none   # user.yaml reads these
+if [ "$ARM" = opsd ]; then [ -n "${OPSD_REFS:-}" ] || { echo "[a268] FATAL: ARM=opsd needs OPSD_REFS=<reference json> (built by a268_opsd_data.py; no default)" >&2; exit 1; }
+  [ -s "$OPSD_REFS" ] || { echo "[a268] FATAL: OPSD_REFS=$OPSD_REFS missing or empty - run a268_opsd_data.py" >&2; exit 1; }; export OPSD_REF_JSON=$OPSD_REFS; else unset OPSD_REF_JSON || true; fi   # [a268]
 export A130_DUMP_TEACHER=$D/logs/pub_$LINEAGE.teacher.jsonl; if [ "${PRINT_CMD:-0}" != 1 ]; then rm -f "$A130_DUMP_TEACHER"; fi   # step-1 decoded teacher prompts (debug)
 ulimit -c 0
 df -h / | tail -1
@@ -84,8 +89,8 @@ CMD=(python -u -m verl.trainer.main_ppo --config-name "$CONFIG"
   data.train_files="['$DATA']" data.val_files="['$DATA']" data.train_batch_size=$TB data.seed=$SEED
   data.max_prompt_length=2048 data.max_response_length=$RL data.apply_chat_template_kwargs.enable_thinking=${PUB_THINK:-false}
   actor_rollout_ref.model.path=$MODEL
-  actor_rollout_ref.actor.optim.lr=1e-6 actor_rollout_ref.actor.optim.lr_warmup_steps=0 actor_rollout_ref.actor.optim.lr_scheduler_type=constant actor_rollout_ref.actor.optim.override_optimizer_config='{foreach:false}'   # = ours (LR=1e-6, constant, no warmup)
-  algorithm.norm_adv_by_std_in_grpo=True algorithm.rollout_correction.rollout_is=null   # = ours (verl GRPO default std-norm on; no rollout IS)
+  actor_rollout_ref.actor.optim.lr=${PUB_LR:-1e-6} actor_rollout_ref.actor.optim.lr_warmup_steps=${PUB_WARMUP:-0} actor_rollout_ref.actor.optim.lr_scheduler_type=constant actor_rollout_ref.actor.optim.override_optimizer_config='{foreach:false}'   # = ours (LR=1e-6, constant, no warmup)
+  algorithm.norm_adv_by_std_in_grpo=${PUB_STDNORM:-True} algorithm.rollout_correction.rollout_is=${PUB_RIS:-null}   # = ours by default (std-norm on, no rollout IS); [a266b 12-12] public values: PUB_RIS=token (all arms; threshold 2.0 is in their yaml), PUB_STDNORM=False (baseline_grpo.yaml)
   actor_rollout_ref.actor.clip_ratio_low=0.2 actor_rollout_ref.actor.clip_ratio_high=0.28 actor_rollout_ref.actor.loss_agg_mode=token-mean actor_rollout_ref.actor.grad_clip=1.0
   actor_rollout_ref.actor.ppo_mini_batch_size=$MB actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1
   actor_rollout_ref.rollout.n=8 actor_rollout_ref.rollout.temperature=1.0 actor_rollout_ref.rollout.val_kwargs.n=1
@@ -99,7 +104,7 @@ CMD=(python -u -m verl.trainer.main_ppo --config-name "$CONFIG"
   trainer.save_freq=$SAVE_FREQ trainer.test_freq=0 trainer.val_before_train=False trainer.total_training_steps=$STEPS
   +ray_kwargs.ray_init._temp_dir=$RAY_TMPDIR
   ${SDCFG[@]+"${SDCFG[@]}"} ${EXTRA[@]+"${EXTRA[@]}"})
-if [ "${PRINT_CMD:-0}" = 1 ]; then printf '%s\n' "ARM=$ARM CKPT=$CKPT"; printf '%q ' "${CMD[@]}"; echo; exit 0; fi   # [A130] dry run
+if [ "${PRINT_CMD:-0}" = 1 ]; then [ "$ARM" != opsd ] || echo "OPSD_REF_JSON=$OPSD_REF_JSON"; printf '%s\n' "ARM=$ARM CKPT=$CKPT"; printf '%q ' "${CMD[@]}"; echo; exit 0; fi   # [A130] dry run
 cd "$SD"
 (while sleep 60; do prune; done) & PRUNER=$!
 trap 'kill $PRUNER 2>/dev/null || true; rm -rf "$TMPDIR"' EXIT

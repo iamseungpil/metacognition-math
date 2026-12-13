@@ -17,8 +17,7 @@ from mc import context as ctx
 
 
 def load_problems(dataset: str, limit: int = 0) -> list[dict]:
-    """`parquet:<path>[:<level>]` · `hf:<id>:<split>`(전이 평가 — HMMT25 는 split 이 "train"만
-    있다) · 맨 HF id(기존 규약, split 고정 "test"). math_rollout.py 와 같은 규약."""
+    """`parquet:<path>[:<level>]` · `hf:<id>:<split>`(전이 평가 — HMMT25 는 split 이 "train"만 있다) · 맨 HF id(기존 규약, split 고정 "test"). math_rollout.py 와 같은 규약."""
     if dataset.startswith("parquet:"):
         import pandas as pd  # noqa: PLC0415
         _, path, *lv = dataset.split(":", 2)
@@ -54,8 +53,7 @@ def single_pass(llm, tok, problems, *, k, max_tokens, temperature, top_p, seed,
 
 
 def run_eval(a) -> list[dict]:
-    """mc/eval.py 의 생성 경로 — 단일 패스(`--max_tokens`, 기본 12,288). 같은 문제·seed·K 로 짝비교한다.
-    표집 기본 = 온도 1 · top-p 1(옛 평가와 같음); RLRT 규약(수정 70)은 --temperature .7 --top_p .8 --top_k 20."""
+    """mc/eval.py 의 생성 경로 — 단일 패스(`--max_tokens`, 기본 12,288). 같은 문제·seed·K 로 짝비교한다. 표집 기본 = 온도 1 · top-p 1(옛 평가와 같음); RLRT 규약(수정 70)은 --temperature .7 --top_p .8 --top_k 20."""
     max_tokens = getattr(a, "max_tokens", None) or 12288
     llm, tok = build_engine(a.model_path, max_tokens=max_tokens, gpu_util=a.gpu_util, seed=a.seed)
     return single_pass(llm, tok, load_problems(a.dataset, getattr(a, "limit", 0) or 0), k=max(1, a.k),
@@ -74,8 +72,7 @@ def build_engine(model_path: str, *, max_tokens: int, gpu_util: float = 0.8, see
 
 
 def merged_model(path: str) -> str:
-    """raw FSDP `…/<계보>/global_step_N/actor` → `$WORK/models/merged_<계보>_step<N>`(있으면 재사용) —
-    병합의 유일한 자리(mc/run.sh·mc/probe.py). 그 밖의 경로는 그대로."""
+    """raw FSDP `…/<계보>/global_step_N/actor` → `$WORK/models/merged_<계보>_step<N>`(있으면 재사용) — 병합의 유일한 자리(mc/run.sh·mc/probe.py). 그 밖의 경로는 그대로."""
     p = Path(path)
     if p.name != "actor" or not p.parent.name.startswith("global_step_"):
         return path

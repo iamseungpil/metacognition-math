@@ -68,6 +68,8 @@ def test_plain_user_variant_puts_the_instruction_in_the_user_turn(monkeypatch):
     assert ctx.head_variant() == "plain"
     monkeypatch.delenv("PROMPT_VARIANT")
     assert ctx.head_variant() == "plain"                       # 옛 하드코딩 "plain" 과 같다
+    monkeypatch.setenv("PROMPT_VARIANT", "base_boxed")         # 12-09 Qwen3-4B-Base: public RLRT format, head follows
+    assert ctx.build_math_prompt(" q ") == [{"role": "user", "content": "q\nPlease reason step by step, and put your final answer within \\boxed{}."}] and ctx.head_variant() == "base_boxed"
 
 
 Q17 = "/hdd_data/seungpil/scratch/models/Qwen3-1.7B"

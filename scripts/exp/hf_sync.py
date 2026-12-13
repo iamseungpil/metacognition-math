@@ -1,0 +1,75 @@
+#!/usr/bin/env python
+"""Back up the public-setting (W) runs to private Hugging Face repos. Safe to run again: unchanged files are not sent twice.
+  python scripts/exp/hf_sync.py [--dry]            data files, finished evaluations, training logs, code snapshot -> dataset repo DS
+  python scripts/exp/hf_sync.py --models [--dry]   also the kept merged models of the judgment steps (20 60 100 200) -> model repo MS
+Needs HF_TOKEN (set -a; source /home/ubuntu/seungpil/.env; set +a). A file with a token-like string is never sent.
+After each group: every sent file must have the same size on HF, and the same sha256 when HF stores it as LFS."""
+import glob, hashlib, os, re, sys, tarfile, time
+from huggingface_hub import CommitOperationAdd, HfApi
+
+D, REPO = "/hdd_data/seungpil/scratch", "/home/ubuntu/seungpil/metacognition-math"
+DS, MS, TAG = "iamseungpil/metacot-cd9-data", "iamseungpil/rlbt-w200-ckpt", "w200_1212"
+DRY, MODELS = "--dry" in sys.argv, "--models" in sys.argv
+SECRET = re.compile(rb"hf_[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_\w{30,}|wandb_v1_\w{20,}|olp_[A-Za-z0-9]{20,}|WANDB_API_KEY *= *['\"]?[0-9a-f]{20,}")
+api = None if DRY else HfApi(token=os.environ["HF_TOKEN"])
+
+
+def clean(p, weights=(".safetensors", ".pt", ".bin")):
+    if p.endswith(weights): return True
+    with open(p, "rb") as f:
+        tail = b""
+        while b := f.read(1 << 24):
+            if SECRET.search(tail + b): print("SKIP (token-like string):", p); return False
+            tail = b[-100:]
+    return True
+
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while b := f.read(1 << 24): h.update(b)
+    return h.hexdigest()
+
+
+def send(repo, typ, pairs, msg):   # pairs = [(local file, path in repo)]
+    pairs = [(l, r) for l, r in pairs if os.path.isfile(l) and clean(l)]
+    gb = sum(os.path.getsize(l) for l, _ in pairs) / 1e9
+    if DRY or not pairs: print(f"[dry] {repo} | {msg}: {len(pairs)} files, {gb:.2f} GB"); return
+    api.create_commit(repo, [CommitOperationAdd(path_in_repo=r, path_or_fileobj=l) for l, r in pairs], commit_message=msg, repo_type=typ)
+    far, bad = {s.rfilename: s for s in api.repo_info(repo, repo_type=typ, files_metadata=True).siblings}, []
+    for l, r in pairs:
+        s = far.get(r); ok = s is not None and s.size == os.path.getsize(l)
+        if ok and s.lfs: ok = (s.lfs["sha256"] if isinstance(s.lfs, dict) else s.lfs.sha256) == sha(l)
+        if not ok: bad.append(r)
+    print(f"{time.strftime('%m-%d %H:%M')} {repo} | {msg}: {len(pairs)} files, {gb:.2f} GB, verified {len(pairs) - len(bad)}, MISMATCH {bad[:5]}", flush=True)
+
+
+def tree(root, sub, keep=lambda p: True):
+    return [(p, f"{sub}/{os.path.relpath(p, root)}") for p in sorted(glob.glob(root + "/**", recursive=True)) if os.path.isfile(p) and keep(p)]
+
+
+data = [(f"{D}/data/{a}", f"dapo_asis_1212/q4inst_base_boxed/{b}") for a, b in (
+    ("mc_pfx_dapoasis_base_boxed.parquet", "rlbt_rows_keepall.parquet"), ("pub_train_dapoasis_base_boxed_all.parquet", "controls_train_all.parquet"),
+    ("opsd_refs_dapoasis_base_boxed.json", "opsd_refs.json"), ("opsd_refs_dapoasis_base_boxed.summary.json", "opsd_refs.summary.json"))]
+for m in ("q8nt", "q17nt"):   # first attempts of the other model sizes, when their generation jobs are done (16 shards each)
+    g = sorted(glob.glob(f"{D}/data/std3200/gen_asis_{m}_base_boxed/shard*of*.jsonl"))
+    if g and len(g) == int(g[0].rsplit("of", 1)[1].split(".")[0]): data += [(p, f"dapo_asis_1212/{m}_base_boxed/{os.path.basename(p)}") for p in g]
+send(DS, "dataset", data, "data of the public setting")
+ev = [d for pre in ("f4bb_", "fbb_") for n in ("W_", "pub_W200_", "I4base_") for d in sorted(glob.glob(f"{D}/eval/{pre}{n}*")) if os.path.isfile(d + "/summary.json")]
+send(DS, "dataset", [x for d in ev for x in tree(d, f"eval_{TAG}/{os.path.basename(d)}")], f"evaluations ({len(ev)} finished)")
+logs = [(p, os.path.basename(p)) for pat in ("pub_W200_*", "queue_rl_W_*", "a26?_*_rl_W_*") for p in sorted(glob.glob(f"{D}/logs/{pat}"))]
+for d in sorted(glob.glob(f"{D}/checkpoints/mc_*dapoHw*_r7168b32")):   # RLBT and analysis runs: step records and the run's environment
+    logs += [(f"{d}/{f}", re.search(r"dapoH(w[a-z]+)_", d).group(1) + "/" + f) for f in ("pfx_rollouts.jsonl", "RUN_ENV.txt", "FIRST_REF_PFX.json")]
+send(DS, "dataset", [(p, f"logs_{TAG}/{r}") for p, r in logs if os.path.isfile(p) and os.path.getsize(p) < 3e8], "training logs")
+snap = f"/hdd_data/seungpil/tmp/metacognition-math_{time.strftime('%Y%m%d')}.tar.gz"
+skip = lambda t: None if any(x in t.name.split("/") for x in (".git", "__pycache__")) or os.path.basename(t.name).startswith(".env") or t.size > 5e7 else t
+with tarfile.open(snap, "w:gz") as tf:   # working tree of the active code and documents (the git remote is public and holds only part of it)
+    for x in ("mc", "tests/mc", "scripts", "configs", "docs", "tasks", "CLAUDE.md", "paper_rlbt", "paper", "archive/launch_closed_1213", "archive/exp_closed_1213"):
+        if os.path.exists(f"{REPO}/{x}"): tf.add(f"{REPO}/{x}", arcname=x, filter=skip)
+send(DS, "dataset", [(snap, f"code_snapshots/{os.path.basename(snap)}")], "code and document snapshot")
+if MODELS:
+    if not DRY: api.create_repo(MS, private=True, exist_ok=True)
+    for d in sorted(glob.glob(f"{D}/models/merged_*_step*")):
+        m = re.fullmatch(r"merged_((?:W_|pub_W200_)\w+?_step(\d+))_step\2", os.path.basename(d)); w = d + "/model.safetensors"
+        if m and m.group(2) in ("20", "60", "100", "200") and os.path.isfile(w) and time.time() - os.path.getmtime(w) > 1200:
+            send(MS, "model", tree(d, m.group(1)), f"kept model {m.group(1)}")

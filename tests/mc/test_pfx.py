@@ -42,12 +42,6 @@ def _texts():
             row(1, "u1", "no box"),
             row(2, "u2", r"\boxed{9}", False), row(2, "u2", r"\boxed{9}", False)]
 
-def test_online_prefix_cut_grade_and_none():   # a222 PFX_ONLINE: 첫 박스 토큰 끝 · gold 채점 · 없으면 None(→ 다시 쓰기/저장 앞부분)
-    t = "x \\boxed{2}\nStep 2: y \\boxed{5}\nWait."
-    o = P.online_prefix(t, "Q", "5", _OffTok())
-    assert o["first_answer"] == "2" and o["first_wrong"] and o["prefix"] == t[:t.index("{2}") + 4]
-    assert not P.online_prefix(t, "Q", "2")["first_wrong"] and P.online_prefix("no box here", "Q", "5") is None
-
 class _OffTok:     # 오프셋만 흉내 — `}\n` 을 한 토큰으로 낸다
     def __call__(self, text, **_):
         cuts = [0] + [i + 2 for i in range(len(text) - 1) if text[i:i + 2] == "}\n"] + [len(text)]
@@ -120,9 +114,10 @@ class _PfxBatch:
                                                     for t in conts], dtype=torch.long),
                       "attention_mask": torch.as_tensor([[1] * (PLEN + len(t)) + [0] * (w - len(t))
                                                          for t in conts], dtype=torch.long)}
-        ei = [{"prefix": p, "label": lab, "first_wrong": not P.grade_answer(P.boxed_spans(p)[0][0], lab),
+        a0 = [(P.boxed_spans(p) or [("",)])[0][0] for p, *_ in cases]   # prefix "" = plain full-solution row (PFX_MIX)
+        ei = [{"prefix": p, "label": lab, "first_wrong": not P.grade_answer(a0[i], lab),
                "problem_uid": f"q{i // 2}", "pfx_id": f"q{i // 2}:0", "problem_idx": i // 2,
-               "first_answer": P.boxed_spans(p)[0][0]} for i, (p, lab, _) in enumerate(cases)]
+               "first_answer": a0[i]} for i, (p, lab, _) in enumerate(cases)]
         self.non_tensor_batch = {"uid": [f"g{i // 2}" for i in range(len(cases))],
                                  "gold": ["7"] * len(cases), "extra_info": ei}
     def __len__(self):
@@ -148,6 +143,10 @@ def test_reward_final_is_prefix_answer_without_new_box_and_grpo(pfx_env, monkeyp
     dump = [json.loads(x) for x in (pfx_env / "pfx_rollouts.jsonl").read_text().splitlines()]
     assert [x["r"] for x in dump] == [0.0, 1.0, 1.0, 0.0, 1.0, 1.0] and dump[4]["gold_correct"] is False
     assert dump[1]["uid"] == "q0:0" and dump[1]["text"] == CASES[1][2] and dump[0]["step"] == 1
+
+def test_mc_scorer_plugin_replaces_grader(pfx_env, monkeypatch):   # 12-10 code track: MC_SCORER=module:obj — batch sees every row's ref, first_ok sets the class, score the reward
+    seen = []; monkeypatch.setattr(sys.modules[__name__], "_FAKE", __import__("types").SimpleNamespace(first_ok=lambda p, r: False, batch=lambda p, t, r: seen.extend(r), score=lambda p, c, r: {**score(p, c, r), "final_correct": True, "broke": False}), raising=False); monkeypatch.setenv("MC_SCORER", f"{__name__}:_FAKE")   # noqa: E702
+    assert (tel := H.token_rewards(_PfxBatch(), _Tok(), _tr(), 3)[2])["pfx_r"] == 1.0 and seen == [lab for _, lab, _ in CASES] and tel["pfx_wrong_rows"] == 6 and tel["pfx_fix_wrong"] == 1.0
 
 def test_telemetry_matches_probe_score(pfx_env, capsys):
     _, credit, tel = H.token_rewards(_PfxBatch(), _Tok(), _tr(), 3)
@@ -280,8 +279,7 @@ def test_pfx_sampler_draws_by_weight_seeded(monkeypatch):
         T.pfx_sampler(cfg, bad)
 
 def test_pfx_a0_is_committed_last_box_not_intermediate(pfx_env, monkeypatch):
-    """0925 수리: 앞부분에 중간 박스가 있으면(box_k>0) 첫 답 = **마지막** 박스(약속) — 첫 박스로 계급을 매기면 약속한 오답이
-    «맞은 첫 답을 깼다»로 잡혀 파괴 가드가 헛발동했다(B 50스텝·L 스텝 20)."""
+    """0925 수리: 앞부분에 중간 박스가 있으면(box_k>0) 첫 답 = **마지막** 박스(약속) — 첫 박스로 계급을 매기면 약속한 오답이 «맞은 첫 답을 깼다»로 잡혀 파괴 가드가 헛발동했다(B 50스텝·L 스텝 20)."""
     cases = [(r"mid \boxed{7} so final \boxed{3}", "7", " kept."),       # 약속 = 3(오답), 중간 박스 7 = 정답
              (r"mid \boxed{7} so final \boxed{3}", "7", r" oops \boxed{7}"),
              (r"mid \boxed{2} so final \boxed{7}", "7", " kept."),       # 약속 = 7(정답), 중간 박스 2
@@ -314,8 +312,7 @@ CASES_DS = [(r"x \boxed{3}", "7", FILL + r" \boxed{7}"), (r"x \boxed{3}", "7", F
 UIDS3 = ["g0", "g0", "g1", "g1", "g2", "g2"]
 
 def test_pfx_truncated_continuation_masked_under_trunc_mask(pfx_env, monkeypatch):
-    """수정 32/32c(DAPO overlong filtering): 잘린 행 = adv 0(칭찬도 벌도 없음) · 고유 uid 라 GRPO 묶음 평균·std 밖 ·
-    손실 마스크 0(token-mean 분모·KL 밖) · r 은 실제 결과 기록."""
+    """수정 32/32c(DAPO overlong filtering): 잘린 행 = adv 0(칭찬도 벌도 없음) · 고유 uid 라 GRPO 묶음 평균·std 밖 · 손실 마스크 0(token-mean 분모·KL 밖) · r 은 실제 결과 기록."""
     cases = [(r"y \boxed{7}", "7", FILL + FILL),                          # 잘림(가장 긴 행)
              (r"y \boxed{7}", "7", FILL + " done."),                   # 맞은 첫 답 유지(성공)
              (r"y \boxed{7}", "7", FILL + r" \boxed{4}")]              # 깨짐(실패)
@@ -331,8 +328,7 @@ def test_pfx_truncated_continuation_masked_under_trunc_mask(pfx_env, monkeypatch
     assert str(d.non_tensor_batch["uid"][0]).endswith("#cut0") and tel["pfx_informative_n"] == 1.0
 
 def test_pfx_rep_penalizes_only_after_third_same_box_even_on_cut_rows(pfx_env, monkeypatch):
-    """수정 43 PFX_REP: 같은 답 3번째 박스 뒤 토큰에만 −c(끝낸 행 · 잘린 행 모두) · 그 앞(되짚기·고치는 계산)은 결과 adv 그대로 ·
-    mask 로 빠진 잘린 행은 결과 adv 0 이지만 반복 구간은 손실에 남아 벌만 받는다 · 총량 ≤ REP_CAP 몫."""
+    """수정 43 PFX_REP: 같은 답 3번째 박스 뒤 토큰에만 −c(끝낸 행 · 잘린 행 모두) · 그 앞(되짚기·고치는 계산)은 결과 adv 그대로 · mask 로 빠진 잘린 행은 결과 adv 0 이지만 반복 구간은 손실에 남아 벌만 받는다 · 총량 ≤ REP_CAP 몫."""
     rep3 = r" \boxed{7} a \boxed{7} b \boxed{7}"
     cases = [(r"x \boxed{3}", "7", FILL + rep3 + " tail tail tail."),     # 고친 뒤 반복 확인(성공) → 꼬리만 벌
              (r"x \boxed{3}", "7", FILL + rep3 + FILL + FILL),            # 반복하다 잘림(가장 긴 행) → 빠지지만 꼬리 벌
@@ -361,8 +357,7 @@ def _teacher_fake(log):
     return f
 
 def test_pfx_opsd_original_blind_teacher_window_no_sampled_credit(pfx_env, monkeypatch):
-    """수정 93 메인(B0 + PFX_OPSD_K): 눈 가린 선생님(문제 + FACT, 풀이 없음) · 틀린 첫 답 행 · 창 [16, 반복 시작) 은 PFX_DISTILL 과 같고, c_t 가산 대신
-    opsd_ids/lp/mask 를 싣는다 — 결과 adv 는 그대로 · 선생님 말 u ↔ 응답 말 u · 창 밖은 0."""
+    """수정 93 메인(B0 + PFX_OPSD_K): 눈 가린 선생님(문제 + FACT, 풀이 없음) · 틀린 첫 답 행 · 창 [16, 반복 시작) 은 PFX_DISTILL 과 같고, c_t 가산 대신 opsd_ids/lp/mask 를 싣는다 — 결과 adv 는 그대로 · 선생님 말 u ↔ 응답 말 u · 창 밖은 0."""
     cases = CASES_DS
     _opsd_batch(monkeypatch, cases, UIDS3)
     base, _ = _pfx_run(monkeypatch)
@@ -387,11 +382,15 @@ def test_pfx_opsd_original_blind_teacher_window_no_sampled_credit(pfx_env, monke
     monkeypatch.setattr(sys.modules[__name__], "_tr", functools.partial(tr0, 5))
     adv5, (_, _, tel5) = _pfx_run(monkeypatch, PFX_DISTILL="0.25", PFX_OPSD_K="4", PFX_OPSD_DECAY="4")
     assert "opsd_mask" not in _LAST["d"].batch.keys() and len(log) == 6 and torch.equal(adv5, base) and "ds_credit" not in tel5
-    _pfx_run(monkeypatch, PFX_DISTILL="0.25", PFX_OPSD_K="4", PFX_OPSD_DECAY="4", PFX_MIX="1")   # a227 PFX_MIX: λ=0 → teacher still off
+    _pfx_run(monkeypatch, PFX_DISTILL="0.25", PFX_OPSD_K="4", PFX_OPSD_DECAY="4", PFX_MIX="1")   # PFX_MIX: λ=0 → teacher still off
     assert "opsd_mask" not in _LAST["d"].batch.keys() and len(log) == 6
     monkeypatch.setattr(sys.modules[__name__], "_tr", functools.partial(tr0, 3))
     _pfx_run(monkeypatch, PFX_DISTILL="0.25", PFX_OPSD_K="4", PFX_OPSD_DECAY="4", PFX_MIX="1")   # λ=.5 → kept rows weight 1 (not .5)
     assert torch.equal(_LAST["d"].batch["opsd_mask"], m) and len(log) == 9
+    for bad in ({"PFX_MIX": "1", "PFX_OPSD_DECAY": "0"}, {"PFX_MIX": "2", "PFX_OPSD_DECAY": "4"}):
+        with pytest.raises(ValueError, match="PFX_MIX"):
+            _pfx_run(monkeypatch, PFX_DISTILL="0.25", PFX_OPSD_K="4", **bad)
+    monkeypatch.delenv("PFX_MIX")
     with pytest.raises(ValueError, match="PFX_OPSD_DECAY"):
         _pfx_run(monkeypatch, PFX_DISTILL="0", PFX_OPSD_K="0", PFX_OPSD_DECAY="4")
     for k, v in (("PFX_OPSD_K", "-1"), ("PFX_DISTILL", "0"), ("PFX_OPSD_K", "0")):               # 창 선택용 DISTILL>0 필요 · 위약과 안 섞음 · K ≥ 0
@@ -419,3 +418,38 @@ def test_pfx_truncated_continuation_keep_rewards_and_zero_is_removed(pfx_env, mo
     _, (_, _, tb) = _pfx_run(monkeypatch, PFX_TRUNC="zero", PFX_BREAK_W="2"); assert tb["pfx_break_rows"] == 0.0   # 11-10: 잘림은 망침 아님(×2 없음)
     with pytest.raises(ValueError):
         _pfx_run(monkeypatch, PFX_TRUNC="drop")
+
+
+def test_plain_rows_no_teacher_and_prefix_cap(pfx_env, monkeypatch):
+    """PFX_MIX plain rows (prefix "") = plain GRPO, no teacher · PFX_CAP=c: a prefix row with ≥ c tokens counts as cut (PFX_TRUNC rule), a plain row of the same length does not (it may use the full width) · PFX_CAP ≥ width is refused (no-op lever)."""
+    cases = [("", "7", FILL + r" \boxed{7}"), ("", "7", r" so \boxed{4}"),             # plain: long right · short wrong
+             (r"x \boxed{3}", "7", FILL + r" \boxed{7}"), (r"x \boxed{3}", "7", FILL + FILL)]   # prefix: long fix · cut at width
+    _opsd_batch(monkeypatch, cases, ["g0", "g0", "g1", "g1"])
+    from mc import trainer as T
+    log = []
+    monkeypatch.setattr(T, "ref_tree_score", _teacher_fake(log))
+    env = {"PFX_TRUNC": "zero", "PFX_DISTILL": "0.25", "PFX_OPSD_K": "4", "PFX_TEACHER_CTX": "blind"}
+    _, (tlr, _, tel) = _pfx_run(monkeypatch, **env)
+    m = _LAST["d"].batch["opsd_mask"]
+    assert len(log) == 2 and m[:2].sum() == 0 and m[2:].sum(1).min() > 0                 # teacher on prefix rows only
+    assert tel["pfx_cut_rows"] == 1.0 and max(tlr[0]) == 1.0 and max(tlr[2]) == 1.0
+    _, (tlr, _, tel) = _pfx_run(monkeypatch, PFX_CAP="300", **env)
+    assert tel["pfx_cut_rows"] == 2.0 and max(tlr[0]) == 1.0 and max(tlr[2]) == 0.0      # same length: plain row kept, prefix row cut
+    with pytest.raises(ValueError, match="PFX_CAP"):
+        _pfx_run(monkeypatch, PFX_CAP=str(len(cases[3][2])), **env)
+
+
+def test_agent_loop_caps_prefix_rows_only(monkeypatch):
+    """PFX_CAP: the agent loop passes max_tokens=cap for prefix rows only (vLLM server honours it); the shared dict is not changed."""
+    pytest.importorskip("verl")
+    from verl.experimental.agent_loop.single_turn_agent_loop import SingleTurnAgentLoop
+    from mc import trainer as T
+    seen = []
+    async def fake(self, sp, **kw):
+        seen.append(sp)
+    monkeypatch.setattr(SingleTurnAgentLoop, "run", fake)
+    monkeypatch.setenv("PFX_CAP", "300")
+    agent, sp = T.prefix_agent_loop_cls().__new__(T.prefix_agent_loop_cls()), {"temperature": 1.0}
+    for pre in ("x \\boxed{3}", ""):
+        asyncio.run(agent.run(sp, extra_info={"prefix": pre}))
+    assert seen == [{"temperature": 1.0, "max_tokens": 300}, {"temperature": 1.0}] and sp == {"temperature": 1.0}

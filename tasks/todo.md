@@ -1,50 +1,43 @@
-# RLBT todo (rewritten 2026-12-06; older plans: tasks/todo_archive_1205.md)
+# RLBT todo (rewritten 2026-12-13; older plans: docs/archive/todo_archive_1205.md)
 
-Plan and reasons: `docs/INTENT.md`. Results: `docs/LEARNING.md`. Before a new arm: grep `docs/TRIED_AXES_1205.md` + ledger.
-Goal: RLBT beats RLRT under equal conditions (893 problems, cap 20k, teacher off by step 30, 60 steps). Sub-goals: hold, raise the peak.
+Plan and reasons: `docs/INTENT.md` (0절). Results: `docs/LEARNING.md`. Before a new arm: grep `docs/TRIED_AXES_1205.md` + ledger.
+Goal: 공개 RLRT 설정 그대로, 같은 스텝에서 RLBT 가 대조군 다섯 개 각각보다 높은지 본다. 고점을 올리는 실험은 하지 않는다.
 
-## 1. First-attempt conditions (only free variable; INTENT §4, D1–D4)
-- [ ] D1 swap test (a248; eval only): sw_swap_base / sw_swap_rlbt20 / sw_swap_cont60 → eval/swap_sel/table.txt. Memorising = B changes right answers more than F, D recovers less than E (≥ 7 points).
-- [ ] D2 paired first attempts: rl_S1ypair20_s3_L40 (a249; 893 problems, shares fixed, 20k, keeps 20/30/40). Baseline B0W20 .531/.503 at 20/40.
-- [ ] D3 all stored first attempts per problem: rl_S1yrot20_s3_L40 (a251; 2,704 rows). Same baseline.
-- [ ] Evals for S1y* steps 20/40 on 5 sets + hdev: waiter a251_eval_wait.sh (running).
-- [ ] If D2 or D3 passes (20: ≥ .557, or 40 within −1.5 of 20): fill the 330 unpaired problems with new sampled attempts; D4 re-screen p_succ with the step-10 model; then teacher ×3 and cut penalty once each on the new data.
-- [ ] If the result is unclear: rerun the 20k baseline on today's code (B0W20 ran 11-11).
-- [ ] Stop rule: D2 and D3 both fail → close the axis; method = current stage 1 (20 steps) + full-solution GRPO.
-
-## 2. Hold (stage 2) and controls
-- [ ] Stage 2 seed 5 (rl_Q2C_grpo20k_s5): evals global 30/40/60 (waiter a243). Seed 3: .563/.563/.551.
-- [ ] RLRT seed 5: step-20 evals running; submit steps 40/60 evals when kept (no waiter).
-- [ ] Ctrl0 seeds 5/7 (p100), placebo teacher (p101), K=100 / cap 5k (p96). Uniform-sampling arm held (5th repeat).
-- [ ] S1rcut_s3 hmmt sets not queued: closed (s5 failed −1.2); record verdict only.
-
-## 3. Analysis (paper 4.2 / 4.3, all on 5 sets)
-- [ ] Recovery after a wrong first attempt, 8 models (an_recover_*, a241).
-- [ ] Items of 4.2/4.3 (teacher context table, proposition condition, entropy by decile, length, behaviour counts, example): inventory + jobs by the a250 agent.
-- [ ] Decline figure (docs/figs/decline_simple_1205) → 4.3 when the method is fixed.
-- [ ] Solution reading (TRIED_AXES §D): gain sits in the first boxed answer; step 60 loses the checking before the first box.
-
-## 4. Fix the method, then sizes
-- [ ] Final protocol run: 60 steps, cap 20k, seeds 3/5/7, step chosen on hdev.
-- [ ] 1.7B / 8B (thinking mode): anchor probes (p84) → controls (1.7B GRPO/RLRT p80/79; 8B data job p82) → fixed method → same analyses.
-- [ ] Open user decisions: 8B on 720 problems; 1.7B controls on the 1,102-row basis; chained error-propagation eval.
-
-## 5. Code
-- [ ] Refactor in staging /hdd_data/seungpil/tmp/refactor_1206 (one entry train.sh + experiments.tsv, closed switches removed) → Fable review → apply by mv.
-- [ ] After queued jobs that use them finish: delete old launchers (a240/a246/a247/a249/a251 arm scripts, external a78r/s/t, a203/a203t).
-
-## Review
-- 12-05: masked-cut-rows arm and uniform arm were repeats of 11-07 / 11-02..11-10 runs → held. Tried-axes table now exists.
-- 12-05: decline = shorter solutions (r .81 with test tokens), not truncation. Stage 2 keeps step-20 behaviour, adds nothing new.
-
-## 12-06 추가 (규칙 7-1 적용)
-- [ ] 2단계 학습 보상 이상(.03–.14 대 기준 .60–.70) 원인 확인 — 진단 작업 diag_q2c. 끝날 때까지 «2단계 유지» 판정 보류
-- [ ] 바꿔 넣기 시험 세 모델(기준 / 스텝 20 / 60) — 집계 코드는 한 묶음을 손으로 다시 계산해 맞춘 뒤 판정
-- [ ] 첫 풀이 학습 3건(같은 코드 기준 / 짝 / 돌려 쓰기): 시작 직후 스텝 1 지표를 기준 줄과 비교(신호 묶음 ≈ 13/32, 잘림 ≈ 40/256, 보상, 길이, 엔트로피)
-- [ ] 정리된 코드(스테이징) → Fable 검토 → 적용. 7-2 표의 줄마다 충족 여부
-- [ ] 12-06 14시: 교사 1→0 직선(7k) — 있는 모델 5셋 평가 + rl_S1zdec20_s3_L20; 세 셋 ≥ .659 → 5셋
-- [ ] 화면 실험 판정(짝 5셋, 돌려 쓰기, 상위 100/8, 세기 ×3/×0.5) → 모두 ±1.5 안이면 «1단계 신호 조정» 닫음
-- [ ] 2단계(Q2F) 스텝 10 평균 잘림·5셋 → 섞기 실험 결정; 빈 첫 풀이 행 CPU 확인
-- [ ] 대조 RLRT 시드 5 재개(스텝 30→60), 스텝 40/60 평가
-- [ ] 섞기 실험(rl_S1zmix) 스텝 1 지표 확인(첫 풀이 행 ≤ 7,168, 잘림, 비율) → 스텝 20 세 셋 → 40/60 유지 판정; 11-22 섞기 스텝 40 5셋(≥ .522)
-- [ ] 보상 가중 세 실험(klrw / rw / rwe5) 스텝 1 지표 → 스텝 20·40 평가 제출 → 판정(원장 12-06 21시 줄)
+## 1. 수학 본 실험 (4.1)
+- [~] 네 팔 200스텝 진행 중: GRPO · RLSD · RLRT(공개 코드, 17,397문제) · RLBT(17,280행). 12-14 00:50 스텝: GRPO 97 · RLSD 138 · RLRT 107 · RLBT 92. 끝 예상: RLSD 12-14 밤 · RLBT 12-15 아침 · GRPO 12-15 오후 · RLRT 12-16 아침
+- [~] 평가(대기자 6개; 병목 = 남은 약 250 GPU-시간, 판정 평가 먼저 · 스텝 70 · 90 곡선은 맨 뒤, 12-14): 문제당 4개 = 10스텝마다(100 뒤 20스텝마다), 16개 = 20 · 60 · 100 · 200. 표 = scripts/exp/eqstep.py(정확도 + 평균 답 길이), 그림 = scripts/exp/curve.py
+- [~] 학습 곡선(평가 없이, 스텝마다): scripts/exp/an_train_curve.py → docs/figs/train_curve_*.png. 판정 때와 팔이 끝날 때 다시 그림
+- [~] 판정(스텝 20 · 60 · 100, 문제당 16개): RLBT 가 대조군 각각보다 높은가(1.5점 안 = 같음). 함께 내는 표 = 같은 토큰 예산 정확도(scripts/exp/an_token_budget.py), 그림 = an_token_budget_fig.py
+  - [x] 스텝 20 (12-13 17:10): RLBT .528 대 RLRT .468 · RLSD .456 · GRPO .449 = 높음(+6.0 ~ +8.0). 긴 답에서만: 16k토큰에서 같고 20k 부터 높음. SDPO · OPSD 는 시작 뒤에 판정
+  - [ ] 스텝 60 · 100 (· 200)
+- [~] SDPO(공개값 lr 1e-5, 한 번만): 2스텝 시험 통과 → 12-14 큐에 넣음(사용자 승인, 평가 GPU 사용). 스텝 1 · 2 지표를 기준과 비교
+- [~] OPSD(예전 방식, lr 1e-5, 한 번만): 2스텝 시험 통과, 최악 길이 시험 뒤 참고 풀이 8,192토큰 상한(12-13) → 12-14 큐에 넣음(사용자 승인)
+- [x] SDPO · OPSD 의 통과선을 두 팔이 시작하기 전에 적음(12-13; INTENT 0-6 · 원장: 다른 세 대조군과 같은 선)
+- [ ] RLBT 반복 표시(256행 중 86 ~ 104)가 다시 늘어남 — 스텝 지표로 지켜봄
+- [ ] 논문에 적을 차이 목록(INTENT 0-4)
+- [ ] 백업: 팔이 끝날 때마다 scripts/exp/hf_sync.py --models (비공개 HF; 12-13 첫 실행 검증 끝)
+## 2. 분석 (4.2 · 4.3)
+- [~] 교사 없음(rl_W_ctrl) → 첫 풀이도 보는 교사(rl_W_same) → 위약(rl_W_placebo), 각 20스텝: 12-13 큐에 걸음(순위 125, 한 번에 하나, a268_after.sh). 통과선 = 스텝 20 · 16개에서 RLBT 가 각 팔보다 1.5점 넘게 높음. 행동 변화 그림은 평가 글로 다시
+- [ ] RLBT 스텝 20 의 답 글 읽기(표본 10개 이상): 첫 답 앞의 «Wait» 34번(대조군 6 ~ 7번)이 다시 풀기인지 같은 말 되풀이인지 → 원장에 한 줄 요약 (카파시 규칙 1)
+- [ ] 분석 실행이 끝나고 평가가 다 나오면 그 실행의 학습 폴더(이어 달리기용 체크포인트)를 손으로 지움 — 지우기 전에 대상 확인
+## 3. 모델 크기
+- [ ] 통과선(INTENT 0-7 제안)에 사용자 답 → 그 모델에서 RLBT 20스텝 → 통과한 모델만 본 실험과 같은 팔
+- [ ] 다른 크기 첫 풀이 생성(8B · 1.7B, 생각 끔) → HF metacot-cd9-data/dapo_asis_1212/ (hf_sync.py 가 조각이 다 모이면 올림)
+## 4. 코딩
+- [ ] 이어쓰기 사전 확인의 통과선을 먼저 적음 → 사전 확인 → 통과하면 팔(풀이 전체 GRPO · 교사 없는 이어쓰기 · RLBT)
+## 5. 코드 정리 (본 실험의 RLBT 와 분석 실행이 끝난 뒤, 모델 크기 실행 전)
+- [ ] mc/ 의 닫힌 스위치 약 450 ~ 550줄 지우기(정리 전후로 같은 실행 명령 · 같은 스텝 1 지표)
+- [ ] rlbt.sh 의 옛 기본값을 본 조립법으로, 프롬프트 기본값을 한 곳으로
+- [ ] 평가 · 대기 진입점(a266 · a267 · a268)을 scripts/exp/ 로
+- [ ] 런처 2차 정리: scripts/launch/README.md 색인을 근거에서 빼고 다시 계산(12-13 1차 = 34개 옮김, 212개 남음)
+## 사용자 답 대기
+- [ ] AMC23 · MATH500 을 판정 스텝에 더할지(INTENT 0-7)
+- [x] 코드 · 원장 · 문서를 깃에 올림(12-14 사용자 승인; 논문 폴더 제외, 옛 문서는 docs/archive/)
+- [ ] 모델 크기 통과선 · 코딩 통과선 · 생각 켠 256문제 사전 확인
+- [ ] 아티팩트 이름(«RLBT 고점 올리기 계획»)을 바꿀지
+- [ ] (사용자) W&B 키 바꾸기, 옛 HF 토큰 지우기
+## 그 밖
+- [ ] 싼 확인 실행(rl_Vchk)의 스텝 60 평가(16개)가 끝나면 스텝 40 · 60 체크포인트를 손으로 지움
+- [ ] 긴 연쇄 평가: 원래 모델 · 시드 5 · 시드 7 끝나면 집계. 게이트 · 시드 3 · RLRT 는 12-12 에 내림(queue/held_1212_longeval/; 되돌리기 = pending/ 으로 mv)
+- [x] 옛 축 보류 작업(queue/held_1212_oldaxis/ 등): 다시 올리지 않음(INTENT 0-5). json 은 그 폴더에 둠
+- [ ] 긴 팔을 GPU 2장으로 돌릴 수 있는지 2스텝 시험

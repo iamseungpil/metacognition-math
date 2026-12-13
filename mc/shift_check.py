@@ -50,9 +50,7 @@ def _common(a, b) -> int:
 
 
 def _pair_ids(tok, ctx: str, head: str, *cands: str):
-    """(문맥, 대상) 쌍들 — 후보들을 **같은 토큰 자리**에서 채점하기 위해 자르는 자리 = 후보들의 공통 접두 길이 중
-    가장 작은 것(문맥 토큰열이 바이트 동일). ★Qwen3: `-3`·`\\frac…` 은 `{` 가 답 첫 토큰에 합쳐져 따로 자르면
-    자리가 어긋난다. `\\boxed` 와 `{` 사이는 pretoken 경계라 문맥은 한 번만 토큰화한다."""
+    """(문맥, 대상) 쌍들 — 후보들을 **같은 토큰 자리**에서 채점하기 위해 자르는 자리 = 후보들의 공통 접두 길이 중 가장 작은 것(문맥 토큰열이 바이트 동일). ★Qwen3: `-3`·`\\frac…` 은 `{` 가 답 첫 토큰에 합쳐져 따로 자르면 자리가 어긋난다. `\\boxed` 와 `{` 사이는 pretoken 경계라 문맥은 한 번만 토큰화한다."""
     head, brace = _enc(tok, ctx + head[:-1]), _enc(tok, "{")
     tails = [_enc(tok, "{" + str(a or "")) for a in cands]
     k = min(_common(brace, t) for t in tails)
@@ -74,8 +72,7 @@ _decoy = functools.lru_cache(maxsize=None)(lambda L, sd: near_miss_decoy(L, sd, 
 
 
 def v1p_candidates(a0: str, labs: dict, sibs: list[str], surf: list[str]) -> tuple[dict, dict]:
-    """후보 → 표기 형(자신 + surf 중 가장 흔한 동치 다른 표기) · 단계 → (L, 대안). 대안 = 가짜 답 2(`near_miss_decoy`
-    중 A0·L 과 다른 것) + 형제 최종 답 중 L·A0 아닌 흔한 것 ≤2. 동치 후보는 한 이름(맞은 첫 답: L = A0)."""
+    """후보 → 표기 형(자신 + surf 중 가장 흔한 동치 다른 표기) · 단계 → (L, 대안). 대안 = 가짜 답 2(`near_miss_decoy` 중 A0·L 과 다른 것) + 형제 최종 답 중 L·A0 아닌 흔한 것 ≤2. 동치 후보는 한 이름(맞은 첫 답: L = A0)."""
     cand, st = {}, {}
     rep = functools.partial(_rep, cand, surf)
     rep(a0)
@@ -97,9 +94,7 @@ def _rep(cand: dict, surf: list[str], x: str) -> str:
 
 
 def v5_candidates(a0: str, labs: dict, fins: list[str], surf: list[str]) -> tuple[dict, dict]:
-    """수정 19 — 앞부분 묶음마다 **고정** 후보 집합 C = A0 ∪ 그 앞부분 모든 이어쓰기의 최종 답 ∪ L ∪ 가짜 답 2(단계마다,
-    `v1p_candidates` 와 같은 가짜 답). LOO 형제 없음(형제 집합이 행 결과를 흘렸다: changed 87% 대 fix 15%).
-    → (후보 → 표기 형, 단계 → (L, C 이름들))."""
+    """수정 19 — 앞부분 묶음마다 **고정** 후보 집합 C = A0 ∪ 그 앞부분 모든 이어쓰기의 최종 답 ∪ L ∪ 가짜 답 2(단계마다, `v1p_candidates` 와 같은 가짜 답). LOO 형제 없음(형제 집합이 행 결과를 흘렸다: changed 87% 대 fix 15%). → (후보 → 표기 형, 단계 → (L, C 이름들))."""
     cand, st = v1p_candidates(a0, labs, [], surf)
     names = [_rep(cand, surf, x) for x in fins if x]
     return cand, {s: (L, list(dict.fromkeys([L, _rep(cand, surf, a0), *ds, *names])))
@@ -107,8 +102,7 @@ def v5_candidates(a0: str, labs: dict, fins: list[str], surf: list[str]) -> tupl
 
 
 def score_trees(model, trees, max_tok: int = TREE_MAX, log_every: int = 200, dev=None, per_token: bool = False, topk: int = 0) -> list:
-    """트리들 → 이어 붙인 블록 점수(`mc.trainer.tree_score`, 한 forward 의 토큰이 max_tok 을 넘거나 OOM 이면 블록을 나눈다).
-    `dev` = 계산 장치(학습 ref 워커는 매개변수 오프로드라 cuda 를 준다 — None 이면 모델 매개변수 장치)."""
+    """트리들 → 이어 붙인 블록 점수(`mc.trainer.tree_score`, 한 forward 의 토큰이 max_tok 을 넘거나 OOM 이면 블록을 나눈다). `dev` = 계산 장치(학습 ref 워커는 매개변수 오프로드라 cuda 를 준다 — None 이면 모델 매개변수 장치)."""
     import time  # noqa: PLC0415
 
     import torch  # noqa: PLC0415
@@ -150,10 +144,7 @@ def tree_minutes(n_tok) -> float:
 
 def box_requests(tok, recs: list[dict], heads=V5_HEADS, cap: int = BOX_CAP,
                  prior: bool = False) -> tuple[list, dict, list]:
-    r"""수정 22 (A) — 롤아웃마다 트리 하나: 박스 k(앞 cap 개)의 끝 토큰 자리(`mc.pool.first_box_cut` 처럼 닫는 괄호를 담은
-    토큰 끝) × 머리 × 표기. 박스 k 의 후보 = `v5_candidates(박스 k 답, {"gold": gold}, 같은 문제 모든 롤아웃 최종 답)`.
-    prior(수정 27a T1) = 같은 후보·머리를 **응답 시작 자리**(문제만, 자기 풀이 없음)에서 → w_ans = 사전 믿음 π₀.
-    → (트리, meta[(i, k, 표기, 머리)] = 점수 번호, 항목[i] = {rec, boxes: [(k, 자름 글자, 답, cand, C)]})."""
+    r"""수정 22 (A) — 롤아웃마다 트리 하나: 박스 k(앞 cap 개)의 끝 토큰 자리(`mc.pool.first_box_cut` 처럼 닫는 괄호를 담은 토큰 끝) × 머리 × 표기. 박스 k 의 후보 = `v5_candidates(박스 k 답, {"gold": gold}, 같은 문제 모든 롤아웃 최종 답)`. prior(수정 27a T1) = 같은 후보·머리를 **응답 시작 자리**(문제만, 자기 풀이 없음)에서 → w_ans = 사전 믿음 π₀. → (트리, meta[(i, k, 표기, 머리)] = 점수 번호, 항목[i] = {rec, boxes: [(k, 자름 글자, 답, cand, C)]})."""
     fins: dict = {}
     for r in recs:
         fins.setdefault(str(r["uid"]), []).append(str(r.get("final_answer") or ""))
@@ -197,8 +188,7 @@ def box_rows(items: list[dict], scores: list, meta: dict, heads: int = len(V5_HE
 
 
 def w_ans(ell: list[dict], a0: str, C: list[str], o=0) -> float:
-    r"""수정 22 (i) 내부 신호 — 자리 o(기본 t0 = 첫 박스 직후)에서 A0 의 후보 집합 몫 mean_h exp(ℓ_o(a0) − lse_C ℓ_o) ∈ [0,1]
-    (유한한 머리만 평균, 없으면 NaN)."""
+    r"""수정 22 (i) 내부 신호 — 자리 o(기본 t0 = 첫 박스 직후)에서 A0 의 후보 집합 몫 mean_h exp(ℓ_o(a0) − lse_C ℓ_o) ∈ [0,1] (유한한 머리만 평균, 없으면 NaN)."""
     xs = [x for e in ell if _fin(x := e[o][a0] - _lse([e[o][c] for c in C]))]
     return sum(math.exp(x) for x in xs) / len(xs) if xs else _NAN
 
@@ -242,8 +232,7 @@ def main(argv=None) -> int:
 
 
 def _run(a, out: Path, plan: dict, trees: list, finish) -> int:
-    """plan.json → (dry_run 이면 끝) → 점수(`--from_scores` 또는 GPU `score_trees`) → scores.json 을 **먼저** 쓰고 finish.
-    모델 적재 뒤 예외 = 즉시 비0 종료(잡이 GPU 를 붙잡지 않게)."""
+    """plan.json → (dry_run 이면 끝) → 점수(`--from_scores` 또는 GPU `score_trees`) → scores.json 을 **먼저** 쓰고 finish. 모델 적재 뒤 예외 = 즉시 비0 종료(잡이 GPU 를 붙잡지 않게)."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "plan.json").write_text(_dump(plan))
     print(_dump(plan), flush=True)

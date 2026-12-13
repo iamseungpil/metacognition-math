@@ -53,8 +53,7 @@ STEP_RE = re.compile(r"#+\s*(?:step|case|subcase|part)|\*\*case|^#+ ", re.I | re
 
 
 def committed_first_box(text: str) -> bool | None:
-    r"""첫 `\boxed` 가 «약속한 첫 답»인가(수정 22 (ii)) — text = 응답 전체(첫 박스 뒤 본문 포함). 박스가 없으면 None.
-    이어짐 = 박스 뒤 같은 줄에 `$`·구두점·`\quad`·`\text{…}`·`(1)` 말고 본문이 있다(«…= \boxed{3} at x = 0»)."""
+    r"""첫 `\boxed` 가 «약속한 첫 답»인가(수정 22 (ii)) — text = 응답 전체(첫 박스 뒤 본문 포함). 박스가 없으면 None. 이어짐 = 박스 뒤 같은 줄에 `$`·구두점·`\quad`·`\text{…}`·`(1)` 말고 본문이 있다(«…= \boxed{3} at x = 0»)."""
     sp = boxed_spans(text)
     if not sp:
         return None
@@ -64,8 +63,7 @@ def committed_first_box(text: str) -> bool | None:
 
 
 def intermediate_box(text: str, a: int, b: int) -> bool:
-    r"""수정 23a 글자 거부 — [a, b) 박스가 «중간값» 이다: (뒤 600자 메타 말(`META_CATS`) 없음 ∨ 뒤 300자 Step/Case 제목) ∧ 앞 200자
-    종결 표지(`END_RE`) 없음. 손 라벨 166: 약속 무게 ≥ .5 와 결합하면 정밀도 .94 · 재현율 .76(독립 40: .89 · .73)."""
+    r"""수정 23a 글자 거부 — [a, b) 박스가 «중간값» 이다: (뒤 600자 메타 말(`META_CATS`) 없음 ∨ 뒤 300자 Step/Case 제목) ∧ 앞 200자 종결 표지(`END_RE`) 없음. 손 라벨 166: 약속 무게 ≥ .5 와 결합하면 정밀도 .94 · 재현율 .76(독립 40: .89 · .73)."""
     no_meta = not any(p.search(text[b:b + CAT_CHARS]) for p in META_CATS.values())
     return bool((no_meta or STEP_RE.search(text[b:b + 300])) and not END_RE.search(text[max(0, a - 200):a]))
 
@@ -86,9 +84,7 @@ def select(prefixes: list[dict], n_wrong: int, n_right: int, seed: int) -> list[
 
 
 def score(prefix: str, cont: str, gold: str) -> dict:
-    """앞부분의 **마지막** 박스(= 약속한 첫 답 A0; 수정 22 앞부분은 그 앞에 중간 박스가 있을 수 있다) 뒤 이어쓰기에 박스가
-    있으면 다시 열었다, 그 마지막 답이 A0 와 loose 동치가 아니면 바꿨다(앞부분 박스 1개면 `revision_zone(full)` 과 같다).
-    meta = 앞 200자 메타 말투, format = 되짚음 ∧ 메타 말 없음, committed = 첫 박스가 약속한 답(글자 규칙 — 측정 전용)."""
+    """앞부분의 **마지막** 박스(= 약속한 첫 답 A0; 수정 22 앞부분은 그 앞에 중간 박스가 있을 수 있다) 뒤 이어쓰기에 박스가 있으면 다시 열었다, 그 마지막 답이 A0 와 loose 동치가 아니면 바꿨다(앞부분 박스 1개면 `revision_zone(full)` 과 같다). meta = 앞 200자 메타 말투, format = 되짚음 ∧ 메타 말 없음, committed = 첫 박스가 약속한 답(글자 규칙 — 측정 전용)."""
     full, cb = prefix + cont, boxed_spans(cont)
     ok, meta = bool(grade_answer(boxed_answer(full) or "", gold)), bool(META_RE.search(cont[:META_CHARS]))
     z = bool(cb)
@@ -99,8 +95,7 @@ def score(prefix: str, cont: str, gold: str) -> dict:
 
 
 def per_problem(rows: list[dict]) -> dict:
-    """METRICS 이름 → {uid: 문제 안 (무게) 평균} — 탐침 요약과 SPONT_PFX 스텝 계기가 같은 자를 쓴다(키 없는 행은 그 지표에서
-    뺀다, 무게 `w` 기본 1 — 무게 합 0 인 문제는 빠진다)."""
+    """METRICS 이름 → {uid: 문제 안 (무게) 평균} — 탐침 요약과 SPONT_PFX 스텝 계기가 같은 자를 쓴다(키 없는 행은 그 지표에서 뺀다, 무게 `w` 기본 1 — 무게 합 0 인 문제는 빠진다)."""
     per = {}
     for name, cls, key in METRICS:
         by: dict[str, list[tuple]] = {}
@@ -134,9 +129,7 @@ def _report(summ: dict, path: Path) -> None:
 
 
 def resummarize(d: Path, ref: str | None = None, weight_key: str | None = None) -> int:
-    """CPU 만 — d/selection.json·texts.jsonl 을 `score` 로 다시 채점해 d/summary.json 을 다시 쓴다(생성 메타 필드는 둔다).
-    `weight_key` = 선택 항목의 앞부분 무게 열(수정 22 약속한 첫 박스: `w_commit` · `commit_rule`, 없으면 0) → 무게 요약
-    d/summary_<weight_key>.json(`ref` 도 같은 판을 준다)."""
+    """CPU 만 — d/selection.json·texts.jsonl 을 `score` 로 다시 채점해 d/summary.json 을 다시 쓴다(생성 메타 필드는 둔다). `weight_key` = 선택 항목의 앞부분 무게 열(수정 22 약속한 첫 박스: `w_commit` · `commit_rule`, 없으면 0) → 무게 요약 d/summary_<weight_key>.json(`ref` 도 같은 판을 준다)."""
     selftest()
     sel = {int(r["pid"]): r for r in json.loads((d / "selection.json").read_text())}
     rows = [{**t, **score(sel[int(t["pid"])]["prefix"], t["text"], str(sel[int(t["pid"])]["gold"])),

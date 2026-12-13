@@ -26,10 +26,10 @@ CTX: dict = {}
 CREDIT_KEYS = ("ds_credit",)
 
 #: 워커에 실을 환경변수 — Ray 워커는 드라이버 env 를 **상속하지 않는다**(사고 2회).
-WORKER_ENV_KEYS = ("LABEL", "MC_CKPT_DIR", "PROMPT_VARIANT",
+WORKER_ENV_KEYS = ("LABEL", "MC_CKPT_DIR", "PROMPT_VARIANT", "PFX_DATA_SKIP",
                    "OUTCOME_MODE", "PFX_WEIGHT_KEY", "PFX_TRUNC", "PFX_TRUNC_R", "PFX_FORK", "PFX_REP",
                    "PFX_BREAK_W", "PFX_DISTILL", "PFX_DISTILL_SHUF", "PFX_DISTILL_START", "PFX_DISTILL_NOTE",
-                   "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_OPSD_K", "PFX_OPSD_COEF", "PFX_OPSD_DECAY", "PFX_GUARD_ABS", "PFX_TEACHER", "PFX_TEACHER_CTX", "PFX_BLIND_NOTE", "PFX_OPSD_SHUF", "PFX_OPSD_DIR", "PFX_OPSD_NOCUT", "PFX_RLSD", "MC_THINK", "MC_LEAN_LOGITS", "PFX_ONLINE", "PFX_MIX")   # START·NOTE·CLEAN·ADV_CAP 은 지운 손잡이 — 워커가 «지운 손잡이» 로 즉사시키려면 실려야 한다
+                   "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_OPSD_K", "PFX_OPSD_COEF", "PFX_OPSD_DECAY", "PFX_GUARD_ABS", "PFX_TEACHER", "PFX_TEACHER_CTX", "PFX_BLIND_NOTE", "PFX_OPSD_SHUF", "PFX_OPSD_DIR", "PFX_OPSD_NOCUT", "PFX_RLSD", "MC_THINK", "MC_LEAN_LOGITS", "PFX_ONLINE", "PFX_MIX", "MC_TEACHER_PATH", "PFX_OPSD_ROWS", "PFX_BREAK_CUT", "PFX_RIGHT_CAP", "PFX_CAP", "PFX_RLSD_EPS", "PFX_OPSD_GATE", "MC_SCORER")   # START·NOTE·CLEAN·ADV_CAP 은 지운 손잡이 — 워커가 «지운 손잡이» 로 즉사시키려면 실려야 한다
 
 
 def reward_loop_score(data_source=None, solution_str="", ground_truth="", extra_info=None, **kw):
@@ -47,9 +47,7 @@ def decode_active(tokenizer, data, active=None) -> list[str]:
 
 
 def check_prompt_lengths(tokenizer, parquet_path: str, max_prompt_length: int) -> dict:
-    r"""학습 parquet 의 **모든** 1턴 프롬프트가 판 폭 안에 드는지(넘치면 즉사 — RLHFDataset 은 넘치는
-    행을 **조용히 버려** 어려운 문제만 사라진다, 0921)와 system 프롬프트가 PROMPT_VARIANT 인지 본다.
-    SPONT_PFX 행은 `extra_info.prefix` 토큰까지 센다(`prefix_agent_loop` 과 같은 따로 인코딩)."""
+    r"""학습 parquet 의 **모든** 1턴 프롬프트가 판 폭 안에 드는지(넘치면 즉사 — RLHFDataset 은 넘치는 행을 **조용히 버려** 어려운 문제만 사라진다, 0921)와 system 프롬프트가 PROMPT_VARIANT 인지 본다. SPONT_PFX 행은 `extra_info.prefix` 토큰까지 센다(`prefix_agent_loop` 과 같은 따로 인코딩)."""
     import pandas as pd
 
     from mc.context import build_math_prompt, default_variant, turn1_prompt  # noqa: PLC0415
@@ -78,17 +76,15 @@ def check_prompt_lengths(tokenizer, parquet_path: str, max_prompt_length: int) -
 
 @functools.cache
 def prefix_agent_loop_cls():
-    r"""SPONT_PFX 에이전트 루프 — verl `SingleTurnAgentLoop` 에서 **프롬프트 토큰만** 바꾼다: chat 템플릿
-    (assistant 머리 포함) 토큰 + `extra_info.prefix` 토큰 = 탐침 `turn1_prompt(…) + prefix` 와 같은 자리. 앞부분은
-    prompt_ids 라 응답·손실 마스크 밖이다(verl single_turn_agent_loop.py `run`: response_mask = 생성 토큰만)."""
+    r"""SPONT_PFX 에이전트 루프 — verl `SingleTurnAgentLoop` 에서 **프롬프트 토큰만** 바꾼다: chat 템플릿 (assistant 머리 포함) 토큰 + `extra_info.prefix` 토큰 = 탐침 `turn1_prompt(…) + prefix` 와 같은 자리. 앞부분은 prompt_ids 라 응답·손실 마스크 밖이다(verl single_turn_agent_loop.py `run`: response_mask = 생성 토큰만)."""
     from verl.experimental.agent_loop.single_turn_agent_loop import SingleTurnAgentLoop
 
     class PrefixAgentLoop(SingleTurnAgentLoop):
         async def run(self, sampling_params, **kwargs):
-            self.mc_prefix = str((ei := kwargs.get("extra_info") or {}).get("prefix") or "")
-            if ei.get("mc_stage1_max"):          # PFX_ONLINE 1단계(첫 시도) 행만 짧은 상한(a222)
-                sampling_params = {**sampling_params, "max_tokens": int(ei["mc_stage1_max"])}
-            return await super().run(sampling_params, **kwargs)
+            self.mc_prefix = str((kwargs.get("extra_info") or {}).get("prefix") or "")
+            from mc.train_hook import knobs  # noqa: PLC0415
+            cap = knobs()["cap"] if self.mc_prefix else 0   # PFX_CAP (12-06): prefix rows stop at cap tokens, plain rows use the full width
+            return await super().run({**sampling_params, "max_tokens": cap} if cap else sampling_params, **kwargs)
 
         async def apply_chat_template(self, messages, **kwargs):
             ids = list(await super().apply_chat_template(messages, **kwargs))
@@ -105,43 +101,12 @@ def prefix_agent_loop(**kw):
     return prefix_agent_loop_cls()(**kw)
 
 
-def online_first_attempts(trainer, gen) -> list:
-    r"""PFX_ONLINE=1(a222) 1단계 — 표집된 행마다 **현재 정책**이 평문 프롬프트에서 첫 시도(온도·top-p = 롤아웃 설정 1/1 = 저장 풀,
-    상한 PFX_ONLINE_MAX 기본 16384)를 쓰고 `pool.online_prefix` 로 자르고 gold 로 채점한다. 자를 박스가 없거나
-    프롬프트+앞부분 > max_prompt_length 면 한 번 다시 쓰고, 그래도 없으면 그 행의 저장 앞부분을 쓴다(fallback). 1단계 말은 학습 밖."""
-    import numpy as np
-    from verl.protocol import pad_dataproto_to_divisor
-
-    from mc.pool import online_prefix  # noqa: PLC0415
-    tok, cap, step = trainer.tokenizer, int(trainer.config.data.max_prompt_length), int(trainer.global_steps)
-    s1, ei = int(os.environ.get("PFX_ONLINE_MAX") or 16384), [dict(e) for e in gen.non_tensor_batch["extra_info"]]
-    new, todo, ntok, div = {}, list(range(len(ei))), [], int(trainer.config.actor_rollout_ref.rollout.agent.num_workers)
-    for _ in range(2):
-        if not todo:
-            break
-        sub = gen.select_idxs(todo)
-        sub.non_tensor_batch["extra_info"] = np.array([{**ei[i], "prefix": "", "mc_stage1_max": s1} for i in todo], dtype=object)
-        out = trainer.async_rollout_manager.generate_sequences(pad_dataproto_to_divisor(sub, div)[0])
-        plen, texts = out.batch["prompts"].shape[-1], decode_active(tok, out)
-        ntok += [int(out.batch["attention_mask"][j, plen:].sum()) for j in range(len(todo))]
-        for j, i in enumerate(todo):
-            o = online_prefix(texts[j], str(ei[i]["problem"]), str(ei[i]["gold"]), tok)
-            if o and int(out.batch["attention_mask"][j, :plen].sum()) + len(tok.encode(o["prefix"], add_special_tokens=False)) <= cap:
-                new[i] = {**o, "pfx_id": f"{ei[i]['problem_uid']}:on{step}:{i}", "route_blind": True}
-        todo = [i for i in todo if i not in new]
-    acc = sum(not o["first_wrong"] for o in new.values()) / max(1, len(new))
-    med = sorted(ntok)[len(ntok) // 2]
-    trainer.mc_online = {"n": len(new), "first_acc": acc, "fallback": len(todo), "s1_tok_med": med}
-    print(f"[MC][ONLINE] step={step} online={len(new)}/{len(ei)} first_acc={acc:.3f} online_fallback={len(todo)} s1_tok_med={med}", flush=True)
-    return np.array([{**e, **new.get(i, {})} for i, e in enumerate(ei)], dtype=object)
-
-
 def mix_rows(trainer, batch, gen) -> None:
-    """PFX_MIX=1 (a227): keep the stored prefix on round(λ·N) prompts (`train_hook.mix_keep`), the rest get prefix "" (plain full-solution prompt)."""
+    """PFX_MIX=1: keep the stored prefix on round(λ·N) prompts (`train_hook.mix_keep`), the rest get prefix "" (plain full-solution prompt)."""
     import numpy as np
-    from mc.train_hook import mix_keep, teacher_lam  # noqa: PLC0415
+    from mc.train_hook import knobs, mix_keep, teacher_lam  # noqa: PLC0415
     step, ei = int(trainer.global_steps), [dict(e) for e in gen.non_tensor_batch["extra_info"]]
-    lam, fw = teacher_lam(step), [bool(e["first_wrong"]) for e in ei]
+    lam, fw = teacher_lam(step, knobs()["dec"]), [bool(e["first_wrong"]) for e in ei]
     keep = mix_keep(fw, lam, int(trainer.config.data.get("seed") or 0), step)
     wk = sum(fw[i] for i in keep)
     print(f"[MC][MIX] step={step} lam={lam:.4f} keep={len(keep)}/{len(ei)} wrong_kept={wk}/{sum(fw)} right_kept={len(keep) - wk}/{len(fw) - sum(fw)}", flush=True)
@@ -187,10 +152,7 @@ def _split_returns(data):
 
 
 def add_span_credit(data, credit: dict, tel: dict, step=0):
-    r"""구간 크레딧을 **advantages 의 그 자리에** 더한다(중심화 뒤·마스크 밖 버림, 0921). 곱 재배분(`pfx_weights`: 수정 43 BREAK_W·잘린 행 0)
-    은 먼저 행 안에서 곱하고, 반복 벌(수정 43) 같은 딕셔너리 크레딧은 더한다(합). `mass_share`(로그) =
-    Σ|크레딧|/(Σ|크레딧|+Σ|결과 adv|) — token-mean(유효 토큰마다 1/batch_num_tokens) 기준, seq-mean-token-mean
-    이면 경고. critic 용 returns 도."""
+    r"""구간 크레딧을 **advantages 의 그 자리에** 더한다(중심화 뒤·마스크 밖 버림, 0921). 곱 재배분(`pfx_weights`: 수정 43 BREAK_W·잘린 행 0) 은 먼저 행 안에서 곱하고, 반복 벌(수정 43) 같은 딕셔너리 크레딧은 더한다(합). `mass_share`(로그) = Σ|크레딧|/(Σ|크레딧|+Σ|결과 adv|) — token-mean(유효 토큰마다 1/batch_num_tokens) 기준, seq-mean-token-mean 이면 경고. critic 용 returns 도."""
     import torch
 
     from mc.train_hook import outcome_mode  # noqa: PLC0415
@@ -266,10 +228,7 @@ def patch_compute_advantage():
 
 
 def pfx_sampler(data_config, dataset):
-    r"""SPONT_PFX 앞부분 **표집 무게**(수정 25 — 배치 실효 오답:정답 50:50, 고칠 수 있는 앞부분을 더 자주) =
-    `extra_info[PFX_WEIGHT_KEY]`(기본 `weight`, 없으면 같은 이름 flat 컬럼)에 비례하는 복원 표집. 시드 = data.seed,
-    에폭 길이 = 행 수(verl 스텝 수 불변). 무게 없는 parquet → None(verl 기본 표집기). 손실 배율은 없다(두 번 무게
-    금지). verl 0.9 `create_rl_sampler` 엔 사용자 표집기 걸이가 없어 main_task 가 `train_sampler` 로 넘긴다."""
+    r"""SPONT_PFX 앞부분 **표집 무게**(수정 25 — 배치 실효 오답:정답 50:50, 고칠 수 있는 앞부분을 더 자주) = `extra_info[PFX_WEIGHT_KEY]`(기본 `weight`, 없으면 같은 이름 flat 컬럼)에 비례하는 복원 표집. 시드 = data.seed, 에폭 길이 = 행 수(verl 스텝 수 불변). 무게 없는 parquet → None(verl 기본 표집기). 손실 배율은 없다(두 번 무게 금지). verl 0.9 `create_rl_sampler` 엔 사용자 표집기 걸이가 없어 main_task 가 `train_sampler` 로 넘긴다."""
     import torch
     key, df = os.environ.get("PFX_WEIGHT_KEY") or "weight", dataset.dataframe
     ws = list(df[key]) if key in df.column_names else [
@@ -282,15 +241,23 @@ def pfx_sampler(data_config, dataset):
     g = torch.Generator()
     g.manual_seed(int(data_config.get("seed") or 0))
     print(f"[MC] PFX 표집 무게 '{key}': {len(ws)}행 · 합 {sum(ws):.3f} · 최대/최소 {max(ws):.3f}/{min(ws):.3f}", flush=True)
-    return torch.utils.data.WeightedRandomSampler(torch.as_tensor(ws, dtype=torch.double),
-                                                  len(ws), replacement=True, generator=g)
+    class SkipSampler(torch.utils.data.WeightedRandomSampler):
+        """12-01: the FIRST epoch drops its first `skip` draws (PFX_DATA_SKIP = steps done × batch), so a run restarted from step N of another run (same seed) sees that run's next problems, not its first ones again. Later epochs are unchanged."""
+        skip = int(os.environ.get("PFX_DATA_SKIP") or 0)
+        def __iter__(self):
+            n, self.skip = self.skip, 0
+            for i, x in enumerate(super().__iter__()):
+                if i >= n:
+                    yield x
+        def __len__(self):
+            return self.num_samples - self.skip
+    print(f"[MC] PFX_DATA_SKIP = {SkipSampler.skip} (first-epoch draws skipped)", flush=True)
+    return SkipSampler(torch.as_tensor(ws, dtype=torch.double), len(ws), replacement=True, generator=g)
 
 
 # ── 참조(frozen ref) 접두 공유 채점 — mc/shift_check.box_requests · mc/train_hook 의 선생님 채점이 쓴다 ──
 def tree_inputs(prefix, blocks, align: int = 16):
-    r"""한 행의 트리 입력 — 접두(프롬프트+응답[:t_K]) 뒤에 블록 (t, 토큰열, 대상 수 m) 을 잇는다. 블록 토큰은
-    접두[:t] 와 블록 안 앞 토큰만 본다(bool 4D 마스크, 위치 t 부터) → 자리마다 따로 넣은 것과 같은 조건부.
-    → (ids, pos, ok[S,S], keep(대상 예측 자리), lab(대상 토큰), own(블록 번호)). S 는 `align` 배수(자기만 보는 채움)."""
+    r"""한 행의 트리 입력 — 접두(프롬프트+응답[:t_K]) 뒤에 블록 (t, 토큰열, 대상 수 m) 을 잇는다. 블록 토큰은 접두[:t] 와 블록 안 앞 토큰만 본다(bool 4D 마스크, 위치 t 부터) → 자리마다 따로 넣은 것과 같은 조건부. → (ids, pos, ok[S,S], keep(대상 예측 자리), lab(대상 토큰), own(블록 번호)). S 는 `align` 배수(자기만 보는 채움)."""
     import torch
     n = len(prefix)
     S = n + sum(len(b) for _, b, _ in blocks)
@@ -314,10 +281,7 @@ def tree_inputs(prefix, blocks, align: int = 16):
 
 
 def tree_score(model, prefix, blocks, dev=None, per_token: bool = False, topk: int = 0) -> list:
-    r"""블록마다 Σ log p(대상 | 접두[:t] + 블록 앞부분) — forward **한 번**(접두 공유), 로짓은 대상 자리만
-    (`logits_to_keep`), 온도 1. `topk`>0 (per_token 전용, 수정 93) 이면 블록마다 (ids [m, K] int32, log p [m, K]) = 대상 자리별 상위 K 분포.
-    sdpa 전용(bool 4D 마스크 — flash 는 임의 마스크를 못 받는다). `dev` = 계산 장치
-    (ref 워커는 현재 cuda 를 준다 — 매개변수 오프로드면 `next(parameters())` 가 cpu 다, 0924 스모크 gather 즉사)."""
+    r"""블록마다 Σ log p(대상 | 접두[:t] + 블록 앞부분) — forward **한 번**(접두 공유), 로짓은 대상 자리만 (`logits_to_keep`), 온도 1. `topk`>0 (per_token 전용, 수정 93) 이면 블록마다 (ids [m, K] int32, log p [m, K]) = 대상 자리별 상위 K 분포. sdpa 전용(bool 4D 마스크 — flash 는 임의 마스크를 못 받는다). `dev` = 계산 장치 (ref 워커는 현재 cuda 를 준다 — 매개변수 오프로드면 `next(parameters())` 가 cpu 다, 0924 스모크 gather 즉사)."""
     import torch
     impl = getattr(model.config, "_attn_implementation", None)
     assert impl == "sdpa", f"[MC] 트리 채점은 sdpa 전용이다: {impl!r}"
@@ -347,21 +311,20 @@ def opsd_line(step, o, mt: dict) -> str:
     tot = lambda k: float(np.sum(mt[k].aggregate() if hasattr(mt.get(k), "aggregate") else mt.get(k, float("nan"))))  # noqa: E731
     kl = tot('actor/opsd/kl_sum') / max(1.0, tot('actor/opsd/tok'))
     s = f"[MC][OPSD] step={step} rows={o[0]} tokens={o[1]} kl_mean={kl:.4f}"
-    return s + (f"\n[MC][TCTX] step={step} mode={o[2]} rows={o[0]} blind_rows={o[3]} doubt_rows={o[4]} tokens={o[1]} kl_mean={kl:.4f}" if len(o) > 2 else "")
+    return s + (f"\n[MC][TCTX] step={step} mode={o[2]} rows={o[0]} blind_rows={o[3]} doubt_rows={o[4]} tokens={o[1]} kl_mean={kl:.4f}" if len(o) > 2 else "") + (f"\n[MC][GATE] step={step} groups all_correct={o[5]} all_wrong={o[6]} mixed={o[7]} kl_tokens_kept={tot('actor/opsd/tok'):.0f}/{o[1]}" if len(o) > 5 else "")
 
 
 def rlsd_line(step, mt: dict) -> str:
-    """`[MC][RLSD]` 한 줄 — 액터 계기(`mc.ref_worker.rlsd_adv`, 창 말 전부): 잘린 가중 clip(w, .8, 1.2) 평균·최소·최대 · 아래/위로 잘린 몫 · λ."""
+    """`[MC][RLSD]` line — actor metrics (`mc.ref_worker.rlsd_adv`, window tokens): clipped weight mean/min/max · shares clipped low/high · m (= .5 × λ)."""
     import numpy as np  # noqa: PLC0415
-    g = lambda k, f=np.sum: float(f(mt[k].aggregate() if hasattr(mt[k], "aggregate") else mt[k]))  # noqa: E731
+    g = lambda k, f=np.sum: float(f(mt[k].aggregate() if hasattr(mt.get(k), "aggregate") else mt.get(k, float("nan"))))  # noqa: E731
     n = max(1.0, g("actor/rlsd/tok"))
     return (f"[MC][RLSD] step={step} lam={g('actor/rlsd/lam', np.max):.4f} tokens={n:.0f} wclip_mean={g('actor/rlsd/wc_sum') / n:.4f} wclip_min={g('actor/rlsd/wc_min', np.min):.4f} "
             f"wclip_max={g('actor/rlsd/wc_max', np.max):.4f} clip_low={g('actor/rlsd/low') / n:.4f} clip_high={g('actor/rlsd/high') / n:.4f}")
 
 
 def ref_tree_score(trainer, trees, per_token: bool = False, topk: int = 0) -> list:
-    """trees = [(접두 ids, [(t, 토큰열, m)])] → 이어 붙인 블록 점수(동결 ref 워커 `mc.ref_worker.MCRefWorker`);
-    per_token 이면 블록마다 토큰별 목록, topk > 0 이면 상위 K 분포(수정 93). (수정 74 `PFX_TEACHER=policy` 는 11-19 삭제 — 지운 손잡이)"""
+    """trees = [(접두 ids, [(t, 토큰열, m)])] → 이어 붙인 블록 점수(동결 ref 워커 `mc.ref_worker.MCRefWorker`); per_token 이면 블록마다 토큰별 목록, topk > 0 이면 상위 K 분포(수정 93). (수정 74 `PFX_TEACHER=policy` 는 11-19 삭제 — 지운 손잡이)"""
     return trainer.ref_policy_wg.mc_tree_score(trees, per_token, topk)[0]
 
 
@@ -379,11 +342,10 @@ def build_trainer_cls():
             rm = torch.zeros_like(batch.batch["responses"], dtype=torch.float32)
             return DataProto.from_dict(tensors={"rm_scores": rm})
 
-        def _get_gen_batch(self, batch):                     # a222: 학습 배치(temperature 표지)만 — 검증 배치는 그대로
+        def _get_gen_batch(self, batch):                     # PFX_MIX: training batch only (temperature mark), before the ×n repeat
             gen = super()._get_gen_batch(batch)
-            if os.environ.get("PFX_ONLINE") == "1" and "temperature" in batch.meta_info:
-                batch.non_tensor_batch["extra_info"] = gen.non_tensor_batch["extra_info"] = online_first_attempts(self, gen)
-            if os.environ.get("PFX_MIX") == "1" and "temperature" in batch.meta_info:   # a227: training batch only, before the ×n repeat
+            from mc.train_hook import knobs  # noqa: PLC0415
+            if knobs()["mix"] and "temperature" in batch.meta_info:
                 mix_rows(self, batch, gen)
             return gen
 
@@ -391,9 +353,9 @@ def build_trainer_cls():
             out = super()._update_actor(batch)
             # ★보고 정보는 trainer 속성으로 받는다: 훅은 `mc.trainer` 를 따로 import 해(진입점은 __main__) 모듈 전역 CTX 가 갈려 이 줄이 한 번도 안 찍혔다(10-21 발견).
             o, self.mc_opsd = getattr(self, "mc_opsd", None), None
-            if o or "actor/rlsd/tok" in out.meta_info["metrics"]:   # a223: RLSD 판은 액터 계기로 한 줄(`rlsd_line`)
+            if (rl := "actor/rlsd/tok" in (mt := out.meta_info["metrics"])) or o:   # a223: PFX_RLSD=1 reports from the actor metrics (`rlsd_line`); =kl prints both
                 try:
-                    print(opsd_line(self.global_steps, o, out.meta_info["metrics"]) if o else rlsd_line(self.global_steps, out.meta_info["metrics"]), flush=True)
+                    print("\n".join([opsd_line(self.global_steps, o, mt)] * bool(o) + [rlsd_line(self.global_steps, mt)] * rl), flush=True)
                 except Exception as e:                       # 보고 실패가 학습을 죽이지 않는다
                     print(f"[MC][OPSD] 보고 실패: {type(e).__name__}: {e}", flush=True)
             return out

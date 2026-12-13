@@ -45,7 +45,8 @@ SOLVE_MATH_OPT = MATH_RULES + "\n" + _PERMISSION + _BLOCK + _DECISION + MATH_CLO
 SOLVE_MATH_PLAIN = MATH_RULES + "\n" + MATH_CLOSING
 #: ★`plain_user`(10-30 Gemma 4 E2B) — `plain` 과 같은 글인데 system 턴 없이 **user 턴 끝**에 붙인다(Gemma 는 system 지시를
 #:   무시해 boxed 61%→85%, a138). Qwen 의 `plain` 배치는 그대로다.
-VARIANTS = {"math_opt": SOLVE_MATH_OPT, "plain": SOLVE_MATH_PLAIN, "plain_user": SOLVE_MATH_PLAIN}
+#: `base_boxed`(12-09 Qwen3-4B-Base) = public RLRT base format: [user: problem + "\n" + this line], template left alone (no empty <think></think>).
+VARIANTS = {"math_opt": SOLVE_MATH_OPT, "plain": SOLVE_MATH_PLAIN, "plain_user": SOLVE_MATH_PLAIN, "base_boxed": "Please reason step by step, and put your final answer within \\boxed{}.", "code_user": ""}   # code_user (12-10 code track): [user: problem] only, the a262 prompt text is the problem
 
 
 def default_variant() -> str:
@@ -58,7 +59,7 @@ def default_variant() -> str:
 
 def head_variant() -> str:
     """앞부분(prefix) 머리를 만드는 곳(`turn1_prompt(…, "plain")` 이던 자리) — `PROMPT_VARIANT=plain_user` 면 그것, 아니면 plain."""
-    return "plain_user" if (os.environ.get("PROMPT_VARIANT") or "").strip().lower() == "plain_user" else "plain"
+    v = (os.environ.get("PROMPT_VARIANT") or "").strip().lower(); return v if v in ("plain_user", "base_boxed", "code_user") else "plain"
 
 
 def build_math_prompt(problem: str, variant: str | None = None) -> list[dict]:
@@ -67,8 +68,8 @@ def build_math_prompt(problem: str, variant: str | None = None) -> list[dict]:
     if variant not in VARIANTS:
         raise ValueError(f"[MC] unknown prompt variant: {variant!r} "
                          f"(mc 는 {'|'.join(VARIANTS)} 뿐이다)")
-    if variant == "plain_user":
-        return [{"role": "user", "content": str(problem).strip() + "\n\n" + VARIANTS[variant]}]
+    if variant in ("plain_user", "base_boxed", "code_user"):
+        return [{"role": "user", "content": str(problem).strip() + {"plain_user": "\n\n", "base_boxed": "\n"}.get(variant, "") + VARIANTS[variant]}]
     return [{"role": "system", "content": VARIANTS[variant]},
             {"role": "user", "content": str(problem).strip()}]
 
@@ -89,7 +90,7 @@ def render_chat_messages(tok, msgs: list[dict]) -> str:
     """`enable_thinking=think_on()` 를 시도하고 템플릿이 그 kwarg 를 모르면 없이 재시도한다."""
     try:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
-                                       enable_thinking=think_on())
+                                       enable_thinking=think_on() or default_variant() == "base_boxed")
     except TypeError:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 

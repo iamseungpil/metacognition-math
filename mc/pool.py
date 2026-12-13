@@ -52,8 +52,7 @@ def select(rows_in, texts, k: int) -> tuple[list[int], dict]:
 
 
 def rollout_records(src: dict, p: int, texts: list[str], variant: str, tok=None) -> list[dict]:
-    """한 문제의 K 롤아웃 → 행 기록. `event` = 답이 바뀜 ∧ 첫 답이 **LOO 형제 다수결**로 오답
-    (학습의 LABEL=majority 와 같은 자) · gold 정오는 `first_correct_gold`/`correct` 로 저장만."""
+    """한 문제의 K 롤아웃 → 행 기록. `event` = 답이 바뀜 ∧ 첫 답이 **LOO 형제 다수결**로 오답 (학습의 LABEL=majority 와 같은 자) · gold 정오는 `first_correct_gold`/`correct` 로 저장만."""
     gold, finals = str(src["gold"]), [ctx.turn1_answer(t) for t in texts]
     uid = hashlib.md5(str(src["problem"]).encode()).hexdigest()[:12]
     out = []
@@ -72,9 +71,7 @@ def rollout_records(src: dict, p: int, texts: list[str], variant: str, tok=None)
 
 
 def first_box_cut(text: str, tok=None) -> int | None:
-    r"""첫 `\boxed{…}` 닫는 괄호 바로 뒤 위치(없으면 None) — 탐침·PFX 앞부분을 자르는 유일한 자리. `tok` 을 주면
-    그 괄호를 담은 **토큰의 끝**으로 민다: 정책은 `}\n`·`}}\n`·`}$` 를 한 토큰으로 내므로(0923 검토 62%) 맨 `}` 에서
-    끊으면 정책이 스스로는 서지 않는 경계에서 «다시 볼까» 를 배우게 된다."""
+    r"""첫 `\boxed{…}` 닫는 괄호 바로 뒤 위치(없으면 None) — 탐침·PFX 앞부분을 자르는 유일한 자리. `tok` 을 주면 그 괄호를 담은 **토큰의 끝**으로 민다: 정책은 `}\n`·`}}\n`·`}$` 를 한 토큰으로 내므로(0923 검토 62%) 맨 `}` 에서 끊으면 정책이 스스로는 서지 않는 경계에서 «다시 볼까» 를 배우게 된다."""
     sp = boxed_spans(text)
     return _tok_end(text, sp[0][2], tok) if sp else None
 
@@ -84,16 +81,6 @@ def _tok_end(text: str, e: int, tok=None) -> int:
         return e
     offs = tok(text, return_offsets_mapping=True, add_special_tokens=False)["offset_mapping"]
     return next((y for x, y in offs if x < e <= y), e)
-
-
-def online_prefix(text: str, problem: str, gold: str, tok=None) -> dict | None:
-    r"""PFX_ONLINE(a222) — 정책이 이번 스텝에 쓴 첫 시도를 **첫** `\boxed{…}` 를 담은 토큰 끝에서 자르고 gold 로 채점(없으면 None).
-    저장 앞부분과 다르게 약속 무게·글자 거부 조건은 없다(학습된 정책에선 박스의 96% 가 그 거르기에 떨어짐, p893r2)."""
-    sp = boxed_spans(text)
-    if not sp:
-        return None
-    return {"prefix": text[:_tok_end(text, sp[0][2], tok)], "first_answer": sp[0][0], "box_k": 0, "label": str(gold), "gold": str(gold),
-            "first_wrong": not grade_answer(sp[0][0], str(gold), parse_options(problem))}
 
 
 def prefix_records(recs: list[dict], selected: set) -> list[dict]:
@@ -106,10 +93,7 @@ def prefix_records(recs: list[dict], selected: set) -> list[dict]:
 
 def pfx_commit_records(texts: list[dict], box_rows: list[dict], thr: float = 0.5, veto: bool = True,
                        selected: bool = True) -> tuple[list[dict], dict]:
-    r"""수정 22·23a PFX — 롤아웃(`selected` 쪽)을 약속 무게(`shift_check.box_rows` 의 commit_weight) ≥ thr ∧ ¬글자 중간 판정
-    (`mc.probe.intermediate_box`, `veto`) 인 **첫** 박스의 토큰 끝에서 자른다(없으면 앞부분 없음). 라벨 = gold · 첫 답 정오 =
-    선택지 대응 채점(`grade_answer`+`parse_options`) · 가지치기 없이 둘 다 남기고 `weight` = N/(2·부류 수)(유효 반반).
-    box_rows 는 롤아웃 순서(박스 있는 것만)로 맞춘다. 요약에 거부 없는 판의 수도 싣는다."""
+    r"""수정 22·23a PFX — 롤아웃(`selected` 쪽)을 약속 무게(`shift_check.box_rows` 의 commit_weight) ≥ thr ∧ ¬글자 중간 판정 (`mc.probe.intermediate_box`, `veto`) 인 **첫** 박스의 토큰 끝에서 자른다(없으면 앞부분 없음). 라벨 = gold · 첫 답 정오 = 선택지 대응 채점(`grade_answer`+`parse_options`) · 가지치기 없이 둘 다 남기고 `weight` = N/(2·부류 수)(유효 반반). box_rows 는 롤아웃 순서(박스 있는 것만)로 맞춘다. 요약에 거부 없는 판의 수도 싣는다."""
     from mc.probe import intermediate_box  # noqa: PLC0415
     boxes: dict[str, list[dict]] = {}
     for b in box_rows:
@@ -184,9 +168,7 @@ def build_pfx(a) -> int:
 
 
 def pfx_screen(a) -> int:
-    r"""`--pfx_screen <pfx.parquet>` — 학습 가능 앞부분 거르기(0923: PFX 10스텝 그룹의 ~85% 가 r 상수라 기울기 0).
-    `--screen_texts` 없으면 탐침 형식 선택 json 을 `--out` 에 쓴다(gold 칸 = **라벨** → `mc.probe` 가 K 이어쓰기를 라벨로
-    채점, gold 미사용). 있으면 그 texts.jsonl 에서 앞부분별 p = 라벨 일치율을 세어 0<p<1 행만 `--out` parquet 에 남긴다."""
+    r"""`--pfx_screen <pfx.parquet>` — 학습 가능 앞부분 거르기(0923: PFX 10스텝 그룹의 ~85% 가 r 상수라 기울기 0). `--screen_texts` 없으면 탐침 형식 선택 json 을 `--out` 에 쓴다(gold 칸 = **라벨** → `mc.probe` 가 K 이어쓰기를 라벨로 채점, gold 미사용). 있으면 그 texts.jsonl 에서 앞부분별 p = 라벨 일치율을 세어 0<p<1 행만 `--out` parquet 에 남긴다."""
     import pandas as pd
     df = pd.read_parquet(a.pfx_screen)
     if not a.screen_texts:

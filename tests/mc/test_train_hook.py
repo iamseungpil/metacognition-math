@@ -27,11 +27,13 @@ def test_label_outcome_and_deleted_knobs(monkeypatch):
         with pytest.raises(ValueError):
             H.label_mode() if k == "LABEL" else H.outcome_mode()
     monkeypatch.delenv("OUTCOME_MODE")
-    assert {"PFX_REP_HARD", "PFX_ROUTE", "MC_DUMP_ADV", "PFX_DISTILL_START", "PFX_ADV_CAP", "PFX_TEACH_POOL"} <= set(H.DELETED_KNOBS)
+    assert {"PFX_REP_HARD", "PFX_ROUTE", "MC_DUMP_ADV", "PFX_DISTILL_START", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR"} <= set(H.DELETED_KNOBS) and "PFX_RLSD" not in H.DELETED_KNOBS
     for k in (*H.DELETED_KNOBS, "PMI2_X"):
         monkeypatch.setenv(k, "1")
         with pytest.raises(ValueError, match="지운 손잡이"):
             H.outcome_mode()
+        monkeypatch.setenv(k, "")   # empty = unset (launchers write `K=`): no refusal
+        assert H.outcome_mode() == "group"
         monkeypatch.delenv(k)
 
 
@@ -69,19 +71,29 @@ def test_run_sh_train_done_marker_skips_training(tmp_path):
     assert "merged_mc_SPONT_PFX_gold_s2_r4096_step<N>" in out
 
 
+def test_teacher_lam_linear_decay_and_pure_outcome():
+    assert (H.teacher_lam(1, 2), H.teacher_lam(2, 2), H.teacher_lam(3, 2), H.teacher_lam(9, 0)) == (1.0, 0.5, 0.0, 1.0)
+    assert H.outcome_rewards([1.0, 0.0, 1.0], [2], "zero", -0.5) == ([1.0, 0.0, -0.5], []) and H.outcome_rewards([1.0, 1.0], [1], "mask", 0.0) == ([1.0, 1.0], [1])
+    assert H.outcome_rewards([1.0, 1.0, 0.0, 1.0], [1, 2, 3], "newbox", 0.0, [True, False, True, True]) == ([1.0, 0.0, 0.0, 1.0], [])   # cut: no own box -> 0, own box -> graded
+
+
 def test_pfx_mix_keep_and_rows(monkeypatch):
-    """a227 PFX_MIX: n_keep = round(λN), same fraction per first_wrong class, seeded by (seed, step) · mix_rows blanks the rest."""
+    """PFX_MIX: n_keep = round(λN), same share per first_wrong class, seeded by (seed, step) · mix_rows blanks the rest · λ=0 → all rows plain."""
     from types import SimpleNamespace as NS
     import numpy as np
     from mc.trainer import col, mix_rows
-    fw, _ = [True] * 12 + [False] * 20, monkeypatch.setenv("PFX_OPSD_DECAY", "2")
-    assert (H.teacher_lam(1), H.teacher_lam(2), H.teacher_lam(3)) == (1.0, 0.5, 0.0)
+    fw = [True] * 12 + [False] * 20
+    for kk, v in (("PFX_OPSD_DECAY", "2"), ("PFX_OPSD_K", "4"), ("PFX_DISTILL", "0.25")):
+        monkeypatch.setenv(kk, v)
     k = H.mix_keep(fw, 0.5, 3, 2)
     assert len(k) == 16 and sum(fw[i] for i in k) == 6 and k == H.mix_keep(fw, 0.5, 3, 2) != H.mix_keep(fw, 0.5, 3, 4)
     assert H.mix_keep(fw, 1.0, 3, 1) == set(range(32)) and H.mix_keep(fw, 0.0, 3, 3) == set()
     assert [len(k := H.mix_keep(fw, 0.3, 0, 5)), sum(fw[i] for i in k)] == [10, 4]   # 9.6 → 10 = 3.75 → 4 wrong + 6 right
-    ei = np.array([{"prefix": f"p{i}", "first_wrong": i < 4} for i in range(8)], dtype=object)
-    b, g = NS(non_tensor_batch={"extra_info": ei}), NS(non_tensor_batch={"extra_info": ei, "prefix": np.array([e["prefix"] for e in ei], dtype=object)})
-    mix_rows(NS(global_steps=2, config=NS(data={"seed": 3})), b, g)   # flat prefix column follows extra_info (col() must not raise)
-    pre = col(g.non_tensor_batch, "prefix")
-    assert pre.count("") == 4 and pre[:4].count("") == 2 and col(b.non_tensor_batch, "prefix") == pre and ei[0]["prefix"] == "p0"
+    for step, n_plain in ((1, 0), (2, 4), (3, 8)):                                      # λ = 1 / .5 / 0 (DECAY=2)
+        ei = np.array([{"prefix": f"p{i}", "first_wrong": i < 4} for i in range(8)], dtype=object)
+        b, g = NS(non_tensor_batch={"extra_info": ei}), NS(non_tensor_batch={"extra_info": ei, "prefix": np.array([e["prefix"] for e in ei], dtype=object)})
+        mix_rows(NS(global_steps=step, config=NS(data={"seed": 3})), b, g)   # flat prefix column follows extra_info (col() must not raise)
+        pre = col(g.non_tensor_batch, "prefix")
+        assert pre.count("") == n_plain and pre[:4].count("") == n_plain // 2 and col(b.non_tensor_batch, "prefix") == pre and ei[0]["prefix"] == "p0"
+    monkeypatch.setenv("PFX_MIX", "1")
+    assert H.outcome_mode() == "group" and H.knobs()["mix"] == "1"   # no longer a deleted knob

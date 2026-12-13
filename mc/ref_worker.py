@@ -1,5 +1,5 @@
-"""ref 워커 + `mc_tree_score` — **모듈 최상위** 클래스라 Ray cloudpickle 이 참조로 싣는다(함수 안 클래스는
-값으로 실려 verl `register` 의 전역(transfer_queue)까지 끌고 가다 즉사, 0924). 워커는 PYTHONPATH 로 mc 를 읽는다."""
+"""ref 워커 + `mc_tree_score` — **모듈 최상위** 클래스라 Ray cloudpickle 이 참조로 싣는다(함수 안 클래스는 값으로 실려 verl `register` 의 전역(transfer_queue)까지 끌고 가다 즉사, 0924). 워커는 PYTHONPATH 로 mc 를 읽는다."""
+import copy
 import math
 import os
 
@@ -10,16 +10,14 @@ from verl.workers.engine_workers import ActorRolloutRefWorker
 
 
 def _chunked_entropy(logits):
-    """수정 75: verl 비-rmpad 경로는 엔트로피를 전체 [T, 어휘] 로 한 번에 계산(softmax·곱 임시 ≈ 2 × 16 GiB, 26.7k 말에서 OOM).
-    같은 값을 2,048 행씩 계산하는 verl 내장 함수로 바꾼다(모든 팔 공통, 값 동일)."""
+    """수정 75: verl 비-rmpad 경로는 엔트로피를 전체 [T, 어휘] 로 한 번에 계산(softmax·곱 임시 ≈ 2 × 16 GiB, 26.7k 말에서 OOM). 같은 값을 2,048 행씩 계산하는 verl 내장 함수로 바꾼다(모든 팔 공통, 값 동일)."""
     x = logits.reshape(-1, logits.shape[-1])
     h = LeanEntropy.apply(x) if torch.is_grad_enabled() and x.requires_grad else vf.entropy_from_logits_with_chunking(x)
     return h.reshape(logits.shape[:-1])
 
 
 class LeanEntropy(torch.autograd.Function):
-    """11-07 a184 (entropy_coeff > 0 only): forward = the same verl chunked function (same values); backward recomputes per CH rows
-    dH/dz = -p (log p + H) instead of keeping every chunk's fp32 softmax for autograd (~2.5 GB / 2,048 rows -> OOM at 15k tokens)."""
+    """11-07 a184 (entropy_coeff > 0 only): forward = the same verl chunked function (same values); backward recomputes per CH rows dH/dz = -p (log p + H) instead of keeping every chunk's fp32 softmax for autograd (~2.5 GB / 2,048 rows -> OOM at 15k tokens)."""
     CH = 1024
 
     @staticmethod
@@ -42,8 +40,7 @@ vf.entropy_from_logits = _chunked_entropy   # 워커가 이 모듈을 실을 때
 
 # ── 수정 93 OPSD 손실 — 학생 로짓을 선생님 상위 K 자리에서 읽어 KL(p̂_T ‖ p_S) (verl 0.9 엔진의 distillation_use_topk 걸이 재사용) ──────────
 class TopKLogp(torch.autograd.Function):
-    """log_softmax(logits[rows]).gather(ids) — 어휘 전체 [W, V] 사본·softmax 를 만들지 않고 CH 줄씩(순전파는 lse 만 저장, 역전파는 logits 에서 다시 계산).
-    logits [N, V](bf16) · rows [W] 줄 번호 · ids [W, K] → [W, K] fp32. 기울기 = 로짓 모양 하나(`zeros_like`) — 로그확률 경로의 기울기와 같은 크기."""
+    """log_softmax(logits[rows]).gather(ids) — 어휘 전체 [W, V] 사본·softmax 를 만들지 않고 CH 줄씩(순전파는 lse 만 저장, 역전파는 logits 에서 다시 계산). logits [N, V](bf16) · rows [W] 줄 번호 · ids [W, K] → [W, K] fp32. 기울기 = 로짓 모양 하나(`zeros_like`) — 로그확률 경로의 기울기와 같은 크기."""
     CH = 512
 
     @staticmethod
@@ -67,27 +64,16 @@ class TopKLogp(torch.autograd.Function):
         return gl, None, None
 
 
-def opsd_kl(tl, ls, lrt=None):
-    """창 말 KL. tl = 선생님 상위 K log p(전체 어휘 기준) · ls = 그 K 자리의 학생 log p(전체 어휘 기준).
-    PFX_OPSD_DIR=fwd(기본, 수정 93): KL(p̂_T‖p_S), p̂_T = 선생님 상위 K 재정규화.
-    PFX_OPSD_DIR=rev(11-06 절제): K+1 칸(상위 K + 나머지 한 칸) 위 KL(p_S‖p_T) — 나머지 질량 = 1 − Σ exp(·), 두 쪽 모두 1e-6 바닥. 칸을 묶은 분포의 KL 이라 정확한 역 KL 의 하한이다.
-    lrt = 선생님 나머지 칸 log 질량(드라이버가 fp32 로 계산한 `opsd_rest`); 없으면 tl 로 계산."""
-    d = os.environ.get("PFX_OPSD_DIR") or "fwd"
-    if d == "fwd":
-        return (tl.softmax(-1) * (tl.log_softmax(-1) - ls)).sum(-1)
-    if d != "rev":
-        raise ValueError(f"[MC] PFX_OPSD_DIR={d!r} — fwd|rev")
-    rs = (1 - ls.exp().sum(-1)).clamp(min=1e-6)
-    lrt = (1 - tl.exp().sum(-1)).clamp(min=1e-6).log() if lrt is None else lrt.clamp(min=math.log(1e-6))
-    return (ls.exp() * (ls - tl)).sum(-1) + rs * (rs.log() - lrt)
+def opsd_kl(tl, ls):
+    """창 말 KL(p̂_T‖p_S)(수정 93) — tl = 선생님 상위 K log p · ls = 그 K 자리의 학생 log p(둘 다 전체 어휘 기준), p̂_T = 선생님 상위 K 재정규화. (11-06 역방향 PFX_OPSD_DIR=rev 는 12-06 삭제: docs/TRIED_AXES_1205.md «keep forward».)"""
+    return (tl.softmax(-1) * (tl.log_softmax(-1) - ls)).sum(-1)
 
 
 TOPK_HOOK = None
 
 
 def opsd_kl_rows(logits, data):
-    """[1, N, V] 학생 로짓(마이크로배치 이어 붙임) → {"opsd_kl": [1, N]}: 창 말 t(행 s)의 KL 은 그 말을 예측하는 줄 off_s + 프롬프트_s − 1 + t 에만(`no_padding_2_padding` 과 같은 자리).
-    p̂_T = 선생님 상위 K 재정규화, log p_S = 학생 전체 어휘 log-softmax 의 그 자리 값; 기울기는 학생 쪽만."""
+    """[1, N, V] 학생 로짓(마이크로배치 이어 붙임) → {"opsd_kl": [1, N]}: 창 말 t(행 s)의 KL 은 그 말을 예측하는 줄 off_s + 프롬프트_s − 1 + t 에만(`no_padding_2_padding` 과 같은 자리). p̂_T = 선생님 상위 K 재정규화, log p_S = 학생 전체 어휘 log-softmax 의 그 자리 값; 기울기는 학생 쪽만."""
     lg, am, T = logits[0], data["attention_mask"], data["opsd_mask"].shape[1]
     P = data["prompts"].shape[1]
     pl, rl = am[:, :P].sum(1), am[:, P:].sum(1)
@@ -95,51 +81,52 @@ def opsd_kl_rows(logits, data):
     s, t = ((data["opsd_mask"] > 0) & (torch.arange(T, device=lg.device)[None] < rl[:, None])).nonzero(as_tuple=True)
     rows, tl = base[s] + t, data["opsd_lp"][s, t].float()
     ls = (TOPK_HOOK or TopKLogp.apply)(lg, rows, data["opsd_ids"][s, t].long())   # 11-07: MC_LEAN_LOGITS 는 log p 와 한 함수(LeanLogp)로
-    kl = opsd_kl(tl, ls, data["opsd_rest"][s, t].float() if "opsd_rest" in data.keys() else None)
+    kl = opsd_kl(tl, ls)
     return {"opsd_kl": lg.new_zeros(lg.shape[0], dtype=torch.float32).index_put((rows,), kl)[None]}
 
 
 def opsd_loss(config, model_output=None, data=None, dp_group=None, student_logits=None):
-    """verl `ppo_loss` + λ·OPSD 항. 엔진이 (1) 로짓 처리기로 `student_logits=` 를 주고 (2) 마지막에 `model_output=` 으로 부른다. 배치에 opsd_* 가 없으면 `ppo_loss` 그대로.
-    정규화 = 정책 손실과 같은 토큰 평균(`agg_loss` + 미니배치 전체 응답 말 수) → λ 와 결과 adv 가 같은 자(말당)에 놓인다."""
+    """verl `ppo_loss` + λ·OPSD 항. 엔진이 (1) 로짓 처리기로 `student_logits=` 를 주고 (2) 마지막에 `model_output=` 으로 부른다. 배치에 opsd_* 가 없으면 `ppo_loss` 그대로. 정규화 = 정책 손실과 같은 토큰 평균(`agg_loss` + 미니배치 전체 응답 말 수) → λ 와 결과 adv 가 같은 자(말당)에 놓인다."""
     from verl.trainer.ppo.core_algos import agg_loss
     from verl.utils.metric import AggregationType, Metric
     from verl.workers.utils.losses import ppo_loss
     from verl.workers.utils.padding import no_padding_2_padding
     if student_logits is not None:
         return opsd_kl_rows(student_logits, data)
-    if rl := "rlsd_mask" in data.keys():          # a223 RLSD 판: 결과 adv 말별 크기 = 선생님 대 **현재** 학생 log p(공개 dp_actor 처럼 마이크로배치마다·detach) — 원 배치는 그대로
+    if rl := "rlsd_mask" in data.keys():          # a223 PFX_RLSD=1: adv × per-token weight from the **current** student log p (per micro-batch, detached); batch adv unchanged
         data = data.clone(recurse=False)
         data["advantages"], st = rlsd_adv(data["advantages"], no_padding_2_padding(model_output["log_probs"], data).detach(), data["rlsd_lp"], data["rlsd_mask"])
     loss, metrics = ppo_loss(config, model_output, data, dp_group)
     metrics.update(st if rl else {})
     if "opsd_mask" in data.keys():
         assert "opsd_kl" in model_output, "[MC] OPSD: 로짓 처리기가 불리지 않았다(distillation_use_topk 걸이 / use_fused_kernels 확인)"
-        kl, w = no_padding_2_padding(model_output["opsd_kl"], data), data["opsd_mask"]; m = w > 0   # w = 창 안 선생님 가중(1, PFX_OPSD_DECAY 면 드라이버가 실은 스텝 계수)
+        kl, w = no_padding_2_padding(model_output["opsd_kl"], data), data["opsd_mask"]   # w = 창 안 선생님 가중(1, PFX_OPSD_DECAY 면 드라이버가 실은 스텝 계수)
+        if "gate_sign" in data.keys():            # 12-08 PFX_OPSD_GATE=outcome (`mc.train_hook.opsd_gate`): mixed-group rows keep a token only where sign·(lp_T − lp_S) > 0, lp_S = current student log p (detached); normaliser unchanged
+            w = w * torch.where(data["gate_sign"] == 0, 1.0, (data["gate_sign"] * (data["gate_lp"] - no_padding_2_padding(model_output["log_probs"], data).detach()) > 0).float())
+        m = w > 0
         loss = loss + float(os.environ.get("PFX_OPSD_COEF") or 1.0) * agg_loss(kl * w, m, config.loss_agg_mode, **config.global_batch_info)
         metrics["opsd/kl_sum"], metrics["opsd/tok"] = (Metric(AggregationType.SUM, v) for v in ((kl.detach() * m).sum(), m.sum()))
     return loss, metrics
 
 
-RLSD_EPS = 0.2   #: a223 — 공개 RLSD 팔 epsilon_w(a153_pub_train.sh rlsd)
+RLSD_EPS = 0.2   #: a223 — published RLSD epsilon_w (a176 rlsd arm); PFX_RLSD_EPS overrides (RLRT .5)
 
 
 def rlsd_adv(adv, lp_s, lp_t, m):
-    r"""a223 RLSD(arXiv 2604.03128; 공개 `verl/trainer/ppo/core_algos.py::apply_rlsd_advantage_weighting`, reverse·correct_only 끔) — [b, T] 패딩 텐서.
-    w = exp(sign(A)·(log p_T − log p_S)), Â = A·((1 − m) + m·clip(w, 1−ε, 1+ε)); m = 창 안 λ(드라이버 `rlsd_mask`), 창 밖 0 → GRPO 그대로. 계기 = 창 말(A=0 말은 w=1, 공개 코드처럼)."""
+    r"""a223 RLSD (arXiv 2604.03128; public `core_algos.apply_rlsd_advantage_weighting`, reverse/correct_only off) on [b, T] padded tensors: w = exp(sign(A)·(log p_T − log p_S)), Â = A·((1 − m) + m·clip(w, 1−ε, 1+ε)); m = `rlsd_mask` (0 outside the window → GRPO adv). The exponent is clipped to [log(1−ε), log(1+ε)] before exp (same clip(w), no overflow). Metrics over window tokens."""
     from verl.utils.metric import AggregationType as G, Metric
+    eps = float(os.environ.get("PFX_RLSD_EPS") or RLSD_EPS)
     with torch.no_grad():
-        w = torch.exp(torch.sign(adv) * (lp_t - lp_s))
-        wc, k = w.clamp(1.0 - RLSD_EPS, 1.0 + RLSD_EPS), m > 0
-        e = lambda f: f(wc[k]) if k.any() else torch.ones((), device=w.device)   # noqa: E731
-        st = {"rlsd/tok": Metric(G.SUM, k.sum()), "rlsd/wc_sum": Metric(G.SUM, wc[k].sum()), "rlsd/low": Metric(G.SUM, (w[k] < 1.0 - RLSD_EPS).sum()),
-              "rlsd/high": Metric(G.SUM, (w[k] > 1.0 + RLSD_EPS).sum()), "rlsd/wc_min": Metric(G.MIN, e(torch.min)), "rlsd/wc_max": Metric(G.MAX, e(torch.max)), "rlsd/lam": Metric(G.MAX, m.max())}
+        x, lo, hi, k = torch.sign(adv) * (lp_t.float() - lp_s.float()), math.log(1.0 - eps), math.log(1.0 + eps), m > 0
+        wc = x.clamp(lo, hi).exp()
+        e = lambda f: f(wc[k]) if k.any() else torch.ones((), device=x.device)   # noqa: E731
+        st = {"rlsd/tok": Metric(G.SUM, k.sum()), "rlsd/wc_sum": Metric(G.SUM, wc[k].sum()), "rlsd/low": Metric(G.SUM, (x[k] < lo).sum()), "rlsd/high": Metric(G.SUM, (x[k] > hi).sum()),
+              "rlsd/wc_min": Metric(G.MIN, e(torch.min)), "rlsd/wc_max": Metric(G.MAX, e(torch.max)), "rlsd/lam": Metric(G.MAX, m.max())}
         return adv * (1.0 - m + m * wc), st
 
 
 def patch_opsd():
-    """OPSD 손실 설치(PFX_OPSD_K 가 있는 잡만): ①엔진 워커의 손실 함수 ②학습 마이크로배치에 opsd_* 가 있으면 `distillation_use_topk` 걸이를 켠다
-    (`_update_actor` 는 이 걸이를 verl 자체 distillation 설정으로만 켜므로). flash-attn 교차엔트로피(제자리 역전파)는 로짓을 덮어써 순서가 꼬이므로 거부."""
+    """OPSD 손실 설치(PFX_OPSD_K 가 있는 잡만): ①엔진 워커의 손실 함수 ②학습 마이크로배치에 opsd_* 가 있으면 `distillation_use_topk` 걸이를 켠다 (`_update_actor` 는 이 걸이를 verl 자체 distillation 설정으로만 켜므로). flash-attn 교차엔트로피(제자리 역전파)는 로짓을 덮어써 순서가 꼬이므로 거부."""
     import verl.utils.tensordict_utils as tu
     import verl.workers.engine_workers as ew
     from verl.workers.engine.fsdp.transformer_impl import FSDPEngineWithLMHead as E
@@ -162,8 +149,7 @@ if int(os.environ.get("PFX_OPSD_K") or 0):
 # ── 11-07 MC_LEAN_LOGITS=1: 메모리만(같은 커널·같은 값). verl 비-rmpad 경로는 한 행 [T, 어휘] 로짓을 순전파에 4벌(모델 출력 · ÷온도 · narrow+cat ·
 #    bf16 행별 log_softmax 출력 저장), 역전파에 기울기 3–4벌(log p · 선생님 상위 K · select/slice 복사) 든다 → 9,000+12,288 말에서 OOM(11-06 두 번).
 class LeanLogp(torch.autograd.Function):
-    """log p(라벨) = bf16 `logprobs_from_logits_v2`(행별 log_softmax → gather) 와 같은 커널을 CH 행씩 + 선생님 창 줄(rows)의 상위 K 학생 log p(= TopKLogp).
-    출력은 저장하지 않고 역전파에서 다시 계산; 기울기는 로짓 모양 한 벌(두 항을 bf16 으로 더함 = autograd 의 합과 같은 값)."""
+    """log p(라벨) = bf16 `logprobs_from_logits_v2`(행별 log_softmax → gather) 와 같은 커널을 CH 행씩 + 선생님 창 줄(rows)의 상위 K 학생 log p(= TopKLogp). 출력은 저장하지 않고 역전파에서 다시 계산; 기울기는 로짓 모양 한 벌(두 항을 bf16 으로 더함 = autograd 의 합과 같은 값)."""
     CH = 1024
 
     @staticmethod
@@ -243,9 +229,18 @@ if os.environ.get("MC_LEAN_LOGITS") == "1":
 
 class MCRefWorker(ActorRolloutRefWorker):
     @register(dispatch_mode=Dispatch.ONE_TO_ALL)
+    def init_model(self):   # MC_TEACHER_PATH(12-03, back 12-08): 얼린 ref(= 선생님·`mc_tree_score`) 무게만 이 경로(토크나이저·구조 같다고 가정) · 비면 verl 그대로
+        if (tp := os.environ.get("MC_TEACHER_PATH", "")) and self.role == "ref":   # 복사본만 바꾼다 — 같은 프로세스 actor 와 config 를 공유할 수 있다(피클 한 덩어리)
+            from omegaconf import open_dict
+            with open_dict(cfg := copy.deepcopy(self.config)):
+                cfg.model.tokenizer_path, cfg.model.path = cfg.model.get("tokenizer_path") or cfg.model.path, tp
+            self.config = cfg
+            print(f"[MC] teacher weights = {tp}", flush=True)
+        return super().init_model()
+
+    @register(dispatch_mode=Dispatch.ONE_TO_ALL)
     def mc_tree_score(self, trees, per_token=False, topk=0):
-        """trees = [(접두 ids, [(t, 토큰열, m)])] → 이어 붙인 블록 점수(`mc.shift_check.score_trees` — 검증과
-        같은 채점기, TREE_MAX 나누기·OOM 반분). 장치 = 현재 cuda(매개변수 오프로드면 매개변수는 cpu). 채점 = 얼린 ref."""
+        """trees = [(접두 ids, [(t, 토큰열, m)])] → 이어 붙인 블록 점수(`mc.shift_check.score_trees` — 검증과 같은 채점기, TREE_MAX 나누기·OOM 반분). 장치 = 현재 cuda(매개변수 오프로드면 매개변수는 cpu). 채점 = 얼린 ref."""
         import torch
 
         from mc.shift_check import score_trees
