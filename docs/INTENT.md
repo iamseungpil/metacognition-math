@@ -33,7 +33,7 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 | 100 | .490 (17.2k) | | .526 (17.6k) | .465 (11.9k) | .492 (14.9k) |
 | 200 | .477 (14.3k) | | | | |
 
-판정(문제당 16개): 스텝 20 = RLBT v1 .528 · RLRT .468 · RLSD .456 · GRPO .449. 스텝 60 = RLRT .489 · RLSD .456 (RLBT v1 · GRPO 는 덜 끝남). SDPO · OPSD 는 학습 전보다 낮음(스텝 10 ~ 20 에서 .32 ~ .39).
+판정(문제당 16개): 스텝 20 = RLBT v1 .528 · RLRT .468 · RLSD .456 · GRPO .449. 스텝 60 = RLBT v1 .517 · RLRT .489 · RLSD .456 · GRPO .459 (12-15 21:43 끝남; RLBT 가 +2.8 ~ +6.1점 높음). SDPO · OPSD 는 학습 전보다 낮음(스텝 10 ~ 20 에서 .32 ~ .39).
 
 **지금 말할 수 있는 것**
 - [확인] RLBT 는 먼저 오른다: 스텝 20 에 .52 ~ .53, RLRT 는 스텝 80 ~ 100 에야 .52.
