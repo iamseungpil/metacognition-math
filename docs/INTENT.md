@@ -8,7 +8,7 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 표시: **[확인]** 실험으로 본 것 · **[가설]** 아직 시험하지 않은 것 · **[제안]** 사용자 답을 기다리는 것.
 
 <!-- handover:begin -->
-## 지금 상태 (12-15 16:00 KST, 인계 시점)
+## 지금 상태 (12-15 18:10 KST, 인계 시점)
 
 이 기계의 GPU 는 12-15 18:00 KST 에 비웁니다. 그 뒤는 다른 GPU 에서 이어 갑니다. 이어 가는 법은 바로 아래 «다른 GPU 에서 이어 가기»에 있습니다.
 
@@ -18,10 +18,10 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 | --- | --- | --- | --- |
 | RLSD (`rl_W_rlsd_s3_L200`) | `RLSD` | 200 | 완료 |
 | RLBT v1 (`rl_W_rlbt_s3_L200`) — 교사 1 → .25, 이어쓰기만 | `RLBT_v1_cont_coef1to025` | 200 | 완료 |
-| GRPO (`rl_W_grpo_s3_L200`) | `GRPO` | 180 | 20스텝 남음 |
-| RLRT (`rl_W_rlrt_s3_L200`) | `RLRT` | 160 | 40스텝 남음 |
-| SDPO (`rl_W_sdpo_s3_L200`, 공개값 lr 1e-5) | `SDPO` | 120 | 80스텝 남음 |
-| OPSD (`rl_W_opsd_s3_L200`, 공개값 lr 1e-5) | `OPSD` | 110 | 90스텝 남음 |
+| GRPO (`rl_W_grpo_s3_L200`) | `GRPO` | 190 | 10스텝 남음 |
+| RLRT (`rl_W_rlrt_s3_L200`) | `RLRT` | 170 | 30스텝 남음 |
+| SDPO (`rl_W_sdpo_s3_L200`, 공개값 lr 1e-5) | `SDPO` | 130 | 70스텝 남음 |
+| OPSD (`rl_W_opsd_s3_L200`, 공개값 lr 1e-5) | `OPSD` | 120 | 80스텝 남음 |
 | RLBT v2 (`rl_Wmix_rlbt_s3_L200`) — 교사 1 → 0 · 30스텝, 줄어든 몫은 풀이 전체 GRPO | `RLBT_v2_mix_decay30_to_grpo` | 20 | 180스텝 남음, 스텝당 1.5시간 |
 
 **결과 (5세트 = AIME24 · 25 · 26, HMMT25 · 26, 153문제; 문제당 4개; 시드 하나; 학습 전 .453; 괄호 = 평균 답 길이)**
@@ -40,6 +40,7 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 - [확인] RLBT v1 은 유지하지 못한다: 스텝 20 ~ 80 은 .49 ~ .535, 스텝 100 .490, 스텝 200 .477. 스텝 100 에서는 RLRT 가 더 높다.
 - [확인] RLBT v2 도 스텝 20 까지는 v1 과 같게 오른다(.534).
 - [가설] v2 는 GRPO 로 넘어간 뒤(스텝 31 ~) 유지한다 — 아직 시험 못 함. 다음에 가장 먼저 볼 것.
+- [확인] v2 는 풀이 전체 행이 늘수록 답이 학습 상한(20,480토큰)에 걸린다: 잘림 3%(스텝 21) → 37%(스텝 26), 보상 .84 → .53, 스텝 시간 1.5 → 2.8시간. 이어 가기 전에 풀이 전체 행의 상한을 정해야 한다(추천: 시험과 같은 38,912 로 올리고 처음부터 다시).
 
 **안 끝난 것**
 - 학습: 위 표의 남은 스텝.
@@ -53,7 +54,7 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 
 **1. 코드와 환경**
 - 코드: GitHub `iamseungpil/metacognition-math`, 가지 `cd9-remote-handoff-1021`. 토큰은 `.env` 에만 둡니다(`HF_TOKEN`).
-- 파이썬 환경 두 개: 학습 `verl09`, 평가 · 집계 `simplerl`. 꾸러미 목록은 이 기계의 `/hdd_data/seungpil/envs/env_snapshots/` 에 있었고, 비공개 HF `iamseungpil/metacot-cd9-data` 의 코드 스냅샷에 들어 있는지 **확인이 필요합니다**.
+- 파이썬 환경 두 개: 학습 `verl09`, 평가 · 집계 `simplerl`. 꾸러미 목록(pip freeze)은 HF `iamseungpil/rlbt-w200-ckpt` 의 `env/verl09_pip_freeze.txt` · `env/simplerl_pip_freeze.txt` 에 있습니다.
 - 대조군 다섯 개는 공개 RLRT 코드(veRL 갈래)로 돕니다. 이 기계에서는 `/hdd_data/seungpil/ext/self-distillation-analysis` 에 두었습니다.
 - 경로: 스크립트는 `/hdd_data/seungpil/scratch/{checkpoints,data,logs,eval}` 를 씁니다. 새 기계에서 같은 경로를 만들거나 심볼릭 링크를 겁니다.
 
@@ -65,7 +66,7 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 
 **3. 이어서 학습**
 - 대조군(GRPO · RLRT · SDPO · OPSD): `resume/<버전>/global_step_N` 을 `checkpoints/pub/W200_<팔>_s3/global_step_N` 에 놓고, 같은 폴더의 `latest_checkpointed_iteration.txt` 에 N 을 적습니다. 그다음 같은 명령을 다시 냅니다(이어 달리기는 자동): `bash scripts/exp/train.sh rl_W_grpo_s3_L200 --submit` (rlrt · sdpo · opsd 도 같은 꼴). 명령만 보려면 `--print`.
-- RLBT v2: `resume/RLBT_v2_mix_decay30_to_grpo/global_step_20` 을 `checkpoints/mc_SPONT_PFX_gold_s3_r20480_t0_tr0_bw2_rp0.25_ds0.5K100l1dc30mix_pc7168_tcblind_kl0_chi0.28_mb16_base_boxed_dapoHwmixd_r20480b32/global_step_20` 에 놓고 `latest_checkpointed_iteration.txt` 에 20 을 적은 뒤 `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. 그 폴더의 `RUN_ENV.txt` · `FIRST_REF_PFX.json` 은 HF 에 올리지 않았으므로, 런처가 없다고 멈추면 **처음부터 다시 돌리는 편이 안전합니다**(스텝 20 까지 약 12시간).
+- RLBT v2: `resume/RLBT_v2_mix_decay30_to_grpo/global_step_20` 을 `checkpoints/mc_SPONT_PFX_gold_s3_r20480_t0_tr0_bw2_rp0.25_ds0.5K100l1dc30mix_pc7168_tcblind_kl0_chi0.28_mb16_base_boxed_dapoHwmixd_r20480b32/global_step_20` 에 놓고 `latest_checkpointed_iteration.txt` 에 20 을 적은 뒤 `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. 그 폴더의 `RUN_ENV.txt` · `FIRST_REF_PFX.json` · 폴더 이름은 HF `resume/<버전>/lineage/` 에 있습니다.
 - 큐 없이 한 번에 하나씩 돌려도 됩니다. 큐를 쓰려면 `scripts/local/README.md`.
 
 **4. 평가**
