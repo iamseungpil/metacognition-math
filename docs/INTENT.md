@@ -7,6 +7,76 @@ Docs artifact (editable copy): https://claude.ai/artifact/MRpVvhXC5PJsQd9qsprmK7
 
 표시: **[확인]** 실험으로 본 것 · **[가설]** 아직 시험하지 않은 것 · **[제안]** 사용자 답을 기다리는 것.
 
+<!-- handover:begin -->
+## 지금 상태 (12-15 16:00 KST, 인계 시점)
+
+이 기계의 GPU 는 12-15 18:00 KST 에 비웁니다. 그 뒤는 다른 GPU 에서 이어 갑니다. 이어 가는 법은 바로 아래 «다른 GPU 에서 이어 가기»에 있습니다.
+
+**목표**: RLBT 논문(«The Blindfolded Teacher»)의 본표와 분석표. 공개 RLRT 설정(Qwen3-4B-Instruct-2507, DAPO 17k 균등 표집, 묶음 32 × 8, 200스텝, 시드 3)에서 여섯 방법을 같은 스텝에서 비교합니다.
+
+| 실행 (표 행 이름) | HF 버전 폴더 | 마지막 저장 스텝 | 상태 |
+| --- | --- | --- | --- |
+| RLSD (`rl_W_rlsd_s3_L200`) | `RLSD` | 200 | 완료 |
+| RLBT v1 (`rl_W_rlbt_s3_L200`) — 교사 1 → .25, 이어쓰기만 | `RLBT_v1_cont_coef1to025` | 200 | 완료 |
+| GRPO (`rl_W_grpo_s3_L200`) | `GRPO` | 180 | 20스텝 남음 |
+| RLRT (`rl_W_rlrt_s3_L200`) | `RLRT` | 160 | 40스텝 남음 |
+| SDPO (`rl_W_sdpo_s3_L200`, 공개값 lr 1e-5) | `SDPO` | 120 | 80스텝 남음 |
+| OPSD (`rl_W_opsd_s3_L200`, 공개값 lr 1e-5) | `OPSD` | 110 | 90스텝 남음 |
+| RLBT v2 (`rl_Wmix_rlbt_s3_L200`) — 교사 1 → 0 · 30스텝, 줄어든 몫은 풀이 전체 GRPO | `RLBT_v2_mix_decay30_to_grpo` | 20 | 180스텝 남음, 스텝당 1.5시간 |
+
+**결과 (5세트 = AIME24 · 25 · 26, HMMT25 · 26, 153문제; 문제당 4개; 시드 하나; 학습 전 .453; 괄호 = 평균 답 길이)**
+
+| 스텝 | RLBT v1 | RLBT v2 | RLRT | RLSD | GRPO |
+| --- | --- | --- | --- | --- | --- |
+| 20 | .524 (17.7k) | .534 (17.7k) | .480 (11.9k) | .433 (10.5k) | .456 (11.0k) |
+| 60 | .517 (17.5k) | | .491 (14.2k) | .459 (10.3k) | .461 (12.3k) |
+| 100 | .490 (17.2k) | | .526 (17.6k) | .465 (11.9k) | .492 (14.9k) |
+| 200 | .477 (14.3k) | | | | |
+
+판정(문제당 16개): 스텝 20 = RLBT v1 .528 · RLRT .468 · RLSD .456 · GRPO .449. 스텝 60 = RLRT .489 · RLSD .456 (RLBT v1 · GRPO 는 덜 끝남). SDPO · OPSD 는 학습 전보다 낮음(스텝 10 ~ 20 에서 .32 ~ .39).
+
+**지금 말할 수 있는 것**
+- [확인] RLBT 는 먼저 오른다: 스텝 20 에 .52 ~ .53, RLRT 는 스텝 80 ~ 100 에야 .52.
+- [확인] RLBT v1 은 유지하지 못한다: 스텝 20 ~ 80 은 .49 ~ .535, 스텝 100 .490, 스텝 200 .477. 스텝 100 에서는 RLRT 가 더 높다.
+- [확인] RLBT v2 도 스텝 20 까지는 v1 과 같게 오른다(.534).
+- [가설] v2 는 GRPO 로 넘어간 뒤(스텝 31 ~) 유지한다 — 아직 시험 못 함. 다음에 가장 먼저 볼 것.
+
+**안 끝난 것**
+- 학습: 위 표의 남은 스텝.
+- 평가: 스텝 60 판정(RLBT v1 · GRPO), 스텝 100 · 200 판정 전부, 스텝 120 ~ 200 곡선(RLSD 는 모델 있음), SDPO · OPSD 곡선, RLBT v2 스텝 40 이후.
+- 분석 실험(교사 없음 `rl_W_ctrl_s3_L20`, 첫 풀이도 보는 교사 `rl_W_same_s3_L20`, 위약 `rl_W_placebo_s3_L20`): 시작 못 함.
+- 모델 크기(1.7B · 8B), 코딩: 시작 못 함.
+
+## 다른 GPU 에서 이어 가기
+
+**필요한 것**: 80 GB 급 GPU(학습은 카드 한 장에 66 ~ 80 GB 사용; 평가는 40 GB 로 충분). 한 실행 = GPU 한 장.
+
+**1. 코드와 환경**
+- 코드: GitHub `iamseungpil/metacognition-math`, 가지 `cd9-remote-handoff-1021`. 토큰은 `.env` 에만 둡니다(`HF_TOKEN`).
+- 파이썬 환경 두 개: 학습 `verl09`, 평가 · 집계 `simplerl`. 꾸러미 목록은 이 기계의 `/hdd_data/seungpil/envs/env_snapshots/` 에 있었고, 비공개 HF `iamseungpil/metacot-cd9-data` 의 코드 스냅샷에 들어 있는지 **확인이 필요합니다**.
+- 대조군 다섯 개는 공개 RLRT 코드(veRL 갈래)로 돕니다. 이 기계에서는 `/hdd_data/seungpil/ext/self-distillation-analysis` 에 두었습니다.
+- 경로: 스크립트는 `/hdd_data/seungpil/scratch/{checkpoints,data,logs,eval}` 를 씁니다. 새 기계에서 같은 경로를 만들거나 심볼릭 링크를 겁니다.
+
+**2. 체크포인트 받기** (공개 HF 모델 저장소 `iamseungpil/rlbt-w200-ckpt`)
+- `resume/<버전>/global_step_N/` = 이어 갈 상태(모델 + 옵티마이저 + `data.pt`, 약 50 GB). 버전마다 가장 큰 N 을 씁니다.
+- `raw_fp32/<버전>/step_NNN/` = 그 스텝의 모델만(약 18 GB). 평가용.
+- 맨 위의 `W_rlbt_s3_stepN/`, `pub_W200_<팔>_s3_stepN/` = 평가에 바로 쓰는 합친 모델(약 8 GB).
+- 학습 자료: `/hdd_data/seungpil/scratch/data/pub_train_dapoasis_base_boxed_all.parquet`(대조군), RLBT 의 첫 풀이 자료는 비공개 HF `iamseungpil/metacot-cd9-data` 의 `dapo_asis_1212/`.
+
+**3. 이어서 학습**
+- 대조군(GRPO · RLRT · SDPO · OPSD): `resume/<버전>/global_step_N` 을 `checkpoints/pub/W200_<팔>_s3/global_step_N` 에 놓고, 같은 폴더의 `latest_checkpointed_iteration.txt` 에 N 을 적습니다. 그다음 같은 명령을 다시 냅니다(이어 달리기는 자동): `bash scripts/exp/train.sh rl_W_grpo_s3_L200 --submit` (rlrt · sdpo · opsd 도 같은 꼴). 명령만 보려면 `--print`.
+- RLBT v2: `resume/RLBT_v2_mix_decay30_to_grpo/global_step_20` 을 `checkpoints/mc_SPONT_PFX_gold_s3_r20480_t0_tr0_bw2_rp0.25_ds0.5K100l1dc30mix_pc7168_tcblind_kl0_chi0.28_mb16_base_boxed_dapoHwmixd_r20480b32/global_step_20` 에 놓고 `latest_checkpointed_iteration.txt` 에 20 을 적은 뒤 `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. 그 폴더의 `RUN_ENV.txt` · `FIRST_REF_PFX.json` 은 HF 에 올리지 않았으므로, 런처가 없다고 멈추면 **처음부터 다시 돌리는 편이 안전합니다**(스텝 20 까지 약 12시간).
+- 큐 없이 한 번에 하나씩 돌려도 됩니다. 큐를 쓰려면 `scripts/local/README.md`.
+
+**4. 평가**
+- 한 세트 평가: `PROMPT_VARIANT=base_boxed EVAL_K=4 bash scripts/launch/a266_one_set_eval.sh NAME MODEL_DIR aime24` (세트 = aime24 aime25 aime26 hmmt25 hmmt26; 판정은 `EVAL_K=16`; 상한 38,912토큰, T .7).
+- 표와 그림: `python scripts/exp/eqstep.py`, `python scripts/exp/curve.py docs/figs/eval_curve_1214 RLBT=W_rlbt_s3 RLRT=pub_W200_rlrt_s3 … --bb --k 4`.
+- 비용: 4개 표본 한 스텝(5세트) 약 4 GPU시간, 16개 표본 약 14 GPU시간. 대조군 답의 15 ~ 26% 가 상한까지 가서 오래 걸립니다.
+
+**5. 먼저 할 일 순서**: (1) RLBT v2 를 스텝 60 까지 + 스텝 40 · 60 평가 → 유지되는지 판정. (2) GRPO · RLRT 를 200 까지. (3) 스텝 100 · 200 판정(16개). (4) 분석 실험 세 개. (5) SDPO · OPSD 나머지.
+
+<!-- handover:end -->
+
 ## 0. 방향과 계획 (지금의 계획은 이 절입니다)
 
 **주장: «더 많이 보는 교사를 이긴다.»** 같은 스텝에서 점수를 비교합니다. 고점을 올리는 실험은 하지 않습니다 (12-11 피드백, 12-12 사용자 확인).
