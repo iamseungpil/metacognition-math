@@ -32,7 +32,7 @@ def _tr(step=1):
 def _texts():
     """(문제, 롤아웃) 합성 — p0: 최종 [3,7,7,7] · p1: 전부 다른 답(라벨 None) · p2: 비선별 · 무박스 1."""
     def row(p, uid, text, sel=True):
-        sp = P.boxed_spans(text)
+        sp = P.first_spans(text)
         return {"problem_idx": p, "uid": uid, "problem": f"Q{p}", "gold": "7", "text": text,
                 "first_answer": sp[0][0] if sp else "", "final_answer": sp[-1][0] if sp else "",
                 "selected": sel}
@@ -62,7 +62,7 @@ def _build(tmp_path, probe_uids=(), val_problems=("V",)):
     pd.DataFrame({"problem": list(val_problems)}).to_parquet(tmp_path / "val.parquet")
     out, bs = tmp_path / "pfx.parquet", tmp_path / "box_scores.jsonl"
     bs.write_text("".join(json.dumps({"uid": r["uid"], "selected": r["selected"], "boxes": [{"k": 0, "cut": sp[0][2], "answer": sp[0][0], "commit_weight": 1.0}]}) + "\n"
-                          for r in _texts() if (sp := P.boxed_spans(r["text"]))))
+                          for r in _texts() if (sp := P.first_spans(r["text"]))))
     P.main(["--pfx_from", str(base) + ".texts.jsonl", "--commit_scores", str(bs), "--no_veto", "--probe_selection", str(tmp_path / "sel.json"),
             "--val", str(tmp_path / "val.parquet"), "--out", str(out), "--model_path", str(TOK_PATH)])
     return out
@@ -114,7 +114,7 @@ class _PfxBatch:
                                                     for t in conts], dtype=torch.long),
                       "attention_mask": torch.as_tensor([[1] * (PLEN + len(t)) + [0] * (w - len(t))
                                                          for t in conts], dtype=torch.long)}
-        a0 = [(P.boxed_spans(p) or [("",)])[0][0] for p, *_ in cases]   # prefix "" = plain full-solution row (PFX_MIX)
+        a0 = [(P.first_spans(p) or [("",)])[0][0] for p, *_ in cases]   # prefix "" = plain full-solution row (PFX_MIX)
         ei = [{"prefix": p, "label": lab, "first_wrong": not P.grade_answer(a0[i], lab),
                "problem_uid": f"q{i // 2}", "pfx_id": f"q{i // 2}:0", "problem_idx": i // 2,
                "first_answer": a0[i]} for i, (p, lab, _) in enumerate(cases)]

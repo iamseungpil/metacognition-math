@@ -6,7 +6,7 @@ usage: /hdd_data/seungpil/envs/pbanana/bin/python curve.py OUT_PREFIX LABEL=NAME
 import argparse, glob, json, os, re
 ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("arms", nargs="+"); ap.add_argument("--bb", action="store_true")
 ap.add_argument("--k", type=int, default=4); ap.add_argument("--base", default="I4base_init_step0"); a = ap.parse_args()
-E = "/hdd_data/seungpil/scratch/eval/"; SETS = ["aime24", "aime25", "aime26", "hmmt25", "hmmt26"]; bb = "bb" if a.bb else ""
+E = (__import__("os").environ.get("RLBT_EVAL") or "/hdd_data/seungpil/scratch/eval") + "/"; SETS = ["aime24", "aime25", "aime26", "hmmt25", "hmmt26"]; bb = "bb" if a.bb else ""
 def acc(tag, name):
     out = {}
     for s in SETS:

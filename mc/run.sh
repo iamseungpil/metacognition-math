@@ -6,7 +6,7 @@
 #   mc/trainer.check_prompt_lengths refuses them first), LR 1e-6 constant (no warmup, so a longer STEPS resumes the same schedule).
 # Trainer env (read by mc/train_hook.py, mc/ref_worker.py, mc/trainer.py; see their docstrings):
 #   PFX_TRUNC=keep|mask|zero|newbox (+PFX_TRUNC_R) · PFX_BREAK_W · PFX_REP · PFX_WEIGHT_KEY · PFX_DATA_SKIP · PFX_GUARD_ABS · PFX_MIX=1 · PFX_CAP
-#   teacher: PFX_DISTILL>0 + PFX_OPSD_K=k (+PFX_OPSD_COEF, PFX_OPSD_DECAY, PFX_TEACHER_CTX=blind|same|other|doubt|route, PFX_BLIND_NOTE, PFX_RLSD=1|kl (kl = KL + adv weight) [+PFX_RLSD_EPS], PFX_OPSD_GATE=outcome) · MC_TEACHER_PATH=<merged HF dir> (frozen ref/teacher weights only; lineage _tw<md5[:6]>)
+#   teacher: PFX_DISTILL>0 + PFX_OPSD_K=k (+PFX_OPSD_COEF, PFX_OPSD_DECAY, PFX_TEACHER_CTX=blind|same|other|doubt|route, PFX_BLIND_NOTE, PFX_OPSD_GATE=outcome) · MC_TEACHER_PATH=<merged HF dir> (frozen ref/teacher weights only; lineage _tw<md5[:6]>)
 #   MC_THINK · MC_LEAN_LOGITS · MC_ENT_CHUNK · KL_COEF · CLIP_HIGH · MINI_BATCH · LR · TRAIN_BATCH · MODEL_PATH · DATA_TRAIN · CONFIG_NAME · TAG
 #   Deleted knobs (mc/train_hook.DELETED_KNOBS) stop the run.
 # Lineage = checkpoint dir name; it carries every knob above that changes training, so a different run never resumes another's
@@ -69,7 +69,7 @@ V4=""                                    # PFX-B 기본은 옛 이름 그대로(
 [ -n "${PFX_CAP:-}" ] && V4="${V4}_pc${PFX_CAP}"                   # 12-06: prefix rows stop at PFX_CAP tokens (RESP_LEN = plain-row width)
 [ -n "${PFX_TEACHER_CTX:-}" ] && V4="${V4}_tc${PFX_TEACHER_CTX}"   # 수정 98: OPSD 선생님 문맥 모드(doubt|blind|route)
 [ -n "${KL_COEF:-}" ] && V4="${V4}_kl${KL_COEF}"                   # 수정 53: 전역 KL 손실 계수(기본 yaml .002)
-[ -n "${PFX_RLSD:-}" ] && V4="${V4}_rlsd$([ "${PFX_RLSD}" = kl ] && echo kl || true)${PFX_RLSD_EPS:+e${PFX_RLSD_EPS}}"; [ -z "${PFX_OPSD_GATE:-}" ] || V4="${V4}_gto"   # 12-08 _gto = PFX_OPSD_GATE=outcome · a223 (12-06 port): teacher = per-token weight of the outcome adv (no KL) · e<ε>
+[ -z "${PFX_OPSD_GATE:-}" ] || V4="${V4}_gto"   # 12-08 _gto = PFX_OPSD_GATE=outcome · a223 (12-06 port): teacher = per-token weight of the outcome adv (no KL) · e<ε>
 [ -n "${CLIP_HIGH:-}" ] && V4="${V4}_chi${CLIP_HIGH}"             # 수정 70: DAPO clip-higher(낮은 쪽 .2 고정)
 [ -n "${MINI_BATCH:-}" ] && V4="${V4}_mb${MINI_BATCH}"            # 수정 70: PPO 미니배치(기본 yaml 16)
 [ "${ROLLOUT_N}" = "8" ] || V4="${V4}_n${ROLLOUT_N}"               # 11-06 절제: 묶음 크기(기본 8 은 옛 이름 그대로)
@@ -184,7 +184,7 @@ RUN_ENV="LR=${LR:-1e-6} DATA_TRAIN=${DATA_TRAIN} PFX_WEIGHT_KEY=${PFX_WEIGHT_KEY
 [ -z "${PFX_OPSD_COEF:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_COEF=${PFX_OPSD_COEF}"; [ -z "${PFX_OPSD_DECAY:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_DECAY=${PFX_OPSD_DECAY}"; [ -z "${LR_WARMUP:-}" ] || RUN_ENV="${RUN_ENV} LR_WARMUP=${LR_WARMUP}"
 [ "${PFX_MIX:-}" != 1 ] || RUN_ENV="${RUN_ENV} PFX_MIX=1"; [ -z "${PFX_CAP:-}" ] || RUN_ENV="${RUN_ENV} PFX_CAP=${PFX_CAP}"   # 12-06 row mix · prefix-row cap
 [ -z "${PFX_TEACHER_CTX:-}" ] || RUN_ENV="${RUN_ENV} PFX_TEACHER_CTX=${PFX_TEACHER_CTX}"
-[ -z "${PFX_RLSD:-}" ] || RUN_ENV="${RUN_ENV} PFX_RLSD=${PFX_RLSD}"; [ -z "${PFX_RLSD_EPS:-}" ] || RUN_ENV="${RUN_ENV} PFX_RLSD_EPS=${PFX_RLSD_EPS}"; [ -z "${PFX_OPSD_GATE:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_GATE=${PFX_OPSD_GATE}"   # a223 · 12-08
+[ -z "${PFX_OPSD_GATE:-}" ] || RUN_ENV="${RUN_ENV} PFX_OPSD_GATE=${PFX_OPSD_GATE}"   # a223 · 12-08
 [ -z "${KL_COEF:-}" ] || RUN_ENV="${RUN_ENV} KL_COEF=${KL_COEF}"
 [ -z "${CLIP_HIGH:-}" ] || RUN_ENV="${RUN_ENV} CLIP_HIGH=${CLIP_HIGH}"
 [ -z "${MINI_BATCH:-}" ] || RUN_ENV="${RUN_ENV} MINI_BATCH=${MINI_BATCH}"

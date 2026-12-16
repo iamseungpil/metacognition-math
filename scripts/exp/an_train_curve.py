@@ -8,7 +8,7 @@ usage (two pythons, because no environment has both libraries):
   /hdd_data/seungpil/envs/pbanana/bin/python  scripts/exp/an_train_curve.py OUT [--win 10]   -> OUT.png from OUT.csv"""
 import argparse, collections, csv, glob, json, re
 ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("--win", type=int, default=10); a = ap.parse_args()
-D, W = "/hdd_data/seungpil/scratch", a.win
+D, W = __import__("os").environ.get("RLBT_WORK") or "/hdd_data/seungpil/scratch", a.win
 CTL = {"RLRT": "rlrt", "RLSD": "rlsd_paper", "GRPO": "grpo", "SDPO": "sdpo", "OPSD": "opsd"}
 COL = {"RLBT": "#257de0", "RLRT": "#f47230", "RLSD": "#00b894", "GRPO": "#f2a600", "SDPO": "#ee7fac", "OPSD": "#008a17"}   # one fixed colour per method
 BT = ("rows", "first_wrong", "fixed", "first_right", "broken", "cut")

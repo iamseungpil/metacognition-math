@@ -1,6 +1,5 @@
 """ref 워커 + `mc_tree_score` — **모듈 최상위** 클래스라 Ray cloudpickle 이 참조로 싣는다(함수 안 클래스는 값으로 실려 verl `register` 의 전역(transfer_queue)까지 끌고 가다 즉사, 0924). 워커는 PYTHONPATH 로 mc 를 읽는다."""
 import copy
-import math
 import os
 
 import torch
@@ -93,11 +92,7 @@ def opsd_loss(config, model_output=None, data=None, dp_group=None, student_logit
     from verl.workers.utils.padding import no_padding_2_padding
     if student_logits is not None:
         return opsd_kl_rows(student_logits, data)
-    if rl := "rlsd_mask" in data.keys():          # a223 PFX_RLSD=1: adv × per-token weight from the **current** student log p (per micro-batch, detached); batch adv unchanged
-        data = data.clone(recurse=False)
-        data["advantages"], st = rlsd_adv(data["advantages"], no_padding_2_padding(model_output["log_probs"], data).detach(), data["rlsd_lp"], data["rlsd_mask"])
     loss, metrics = ppo_loss(config, model_output, data, dp_group)
-    metrics.update(st if rl else {})
     if "opsd_mask" in data.keys():
         assert "opsd_kl" in model_output, "[MC] OPSD: 로짓 처리기가 불리지 않았다(distillation_use_topk 걸이 / use_fused_kernels 확인)"
         kl, w = no_padding_2_padding(model_output["opsd_kl"], data), data["opsd_mask"]   # w = 창 안 선생님 가중(1, PFX_OPSD_DECAY 면 드라이버가 실은 스텝 계수)
@@ -107,22 +102,6 @@ def opsd_loss(config, model_output=None, data=None, dp_group=None, student_logit
         loss = loss + float(os.environ.get("PFX_OPSD_COEF") or 1.0) * agg_loss(kl * w, m, config.loss_agg_mode, **config.global_batch_info)
         metrics["opsd/kl_sum"], metrics["opsd/tok"] = (Metric(AggregationType.SUM, v) for v in ((kl.detach() * m).sum(), m.sum()))
     return loss, metrics
-
-
-RLSD_EPS = 0.2   #: a223 — published RLSD epsilon_w (a176 rlsd arm); PFX_RLSD_EPS overrides (RLRT .5)
-
-
-def rlsd_adv(adv, lp_s, lp_t, m):
-    r"""a223 RLSD (arXiv 2604.03128; public `core_algos.apply_rlsd_advantage_weighting`, reverse/correct_only off) on [b, T] padded tensors: w = exp(sign(A)·(log p_T − log p_S)), Â = A·((1 − m) + m·clip(w, 1−ε, 1+ε)); m = `rlsd_mask` (0 outside the window → GRPO adv). The exponent is clipped to [log(1−ε), log(1+ε)] before exp (same clip(w), no overflow). Metrics over window tokens."""
-    from verl.utils.metric import AggregationType as G, Metric
-    eps = float(os.environ.get("PFX_RLSD_EPS") or RLSD_EPS)
-    with torch.no_grad():
-        x, lo, hi, k = torch.sign(adv) * (lp_t.float() - lp_s.float()), math.log(1.0 - eps), math.log(1.0 + eps), m > 0
-        wc = x.clamp(lo, hi).exp()
-        e = lambda f: f(wc[k]) if k.any() else torch.ones((), device=x.device)   # noqa: E731
-        st = {"rlsd/tok": Metric(G.SUM, k.sum()), "rlsd/wc_sum": Metric(G.SUM, wc[k].sum()), "rlsd/low": Metric(G.SUM, (x[k] < lo).sum()), "rlsd/high": Metric(G.SUM, (x[k] > hi).sum()),
-              "rlsd/wc_min": Metric(G.MIN, e(torch.min)), "rlsd/wc_max": Metric(G.MAX, e(torch.max)), "rlsd/lam": Metric(G.MAX, m.max())}
-        return adv * (1.0 - m + m * wc), st
 
 
 def patch_opsd():

@@ -1,0 +1,47 @@
+# 경로·체크포인트 한곳 관리 (12-16). 이 파일의 값 = 원래 서버(H100 박스)의 값 그대로.
+# 다른 서버에서는 이 파일을 고치지 말고 configs/paths.local.yaml(깃 제외)에 바꿀 줄만 적는다. 보통 root 와 repo 두 줄이면 된다.
+#   예)  root: /workspace/rlbt
+#        repo: /workspace/metacognition-math
+# 우선순위: 환경변수 RLBT_<키 대문자>  >  paths.local.yaml  >  이 파일.   ${키} 는 위에 적힌 다른 키로 치환된다.
+# 쓰는 법:  source scripts/exp/paths.sh        (셸: RLBT_* 변수로 내보냄 — 런처들이 이 변수를 읽는다)
+#           python3 scripts/exp/paths.py       (풀린 값 전체 보기)   ·   python3 scripts/exp/paths.py get ckpt_pub
+#           from scripts.exp.paths import P    (파이썬: P["eval"])
+# 토큰(HF_TOKEN 등)은 여기 적지 않는다 — .env 에만.
+
+paths:
+  root: /hdd_data/seungpil                      # 큰 파일이 사는 디스크(모델·체크포인트·평가 결과 전부 이 아래)
+  repo: /home/ubuntu/seungpil/metacognition-math   # 이 저장소를 받은 자리
+  work: ${root}/scratch
+  models: ${work}/models                        # 시작 모델·합친(merged) 모델      ┐ 이 네 줄은 work 아래 고정이다(mc/run.sh 가 work 에서 만든다).
+  data: ${work}/data                            # 학습·평가 parquet               │ 옮기려면 work 를 바꾼다.
+  ckpt: ${work}/checkpoints                     # 학습 중 체크포인트(실행 이름별)   │
+  ckpt_rlbt: ${ckpt}/keep_hedge                 # RLBT(우리 코드)에서 남겨 둔 스텝 모델
+  ckpt_pub: ${ckpt}/pub                         # 공개 코드(GRPO·RLSD·RLRT·SDPO·OPSD, v3 2단계) 체크포인트
+  ckpt_eval: ${ckpt}/keep_hedge_m               # 평가용으로 합칠 때 쓰는 자리
+  eval: ${work}/eval                            # 평가 결과 f<K>[bb]_<이름>_<세트>/
+  logs: ${work}/logs                            #                                  ┘
+  analysis: ${work}/analysis
+  runcopy: ${analysis}/u_checks_0925            # 실행 사본(scripts/launch 의 원본이 사는 자리)
+  hf_home: ${work}/hf_home
+  tmp: ${root}/tmp
+  queue: ${root}/queue                          # GPU 큐
+  ext_verl: ${root}/ext/self-distillation-analysis   # 공개 RLRT 코드(외부 veRL 포크)
+  env_verl: ${root}/envs/verl09                 # RLBT 학습·평가 파이썬 환경
+  env_pub: ${root}/envs/sdanalysis              # 공개 코드 파이썬 환경
+  env_cpu: ${root}/envs/simplerl                # 분석·큐
+  env_plot: ${root}/envs/pbanana                # 그림
+
+hf:                                             # 허깅페이스 저장소
+  ckpt_repo: iamseungpil/rlbt-w200-ckpt         # 체크포인트(model repo)
+  data_repo: iamseungpil/metacot-cd9-data       # 학습·평가 데이터(dataset repo)
+
+# 체크포인트 등록부 — scripts/exp/hf_fetch.py 가 읽는다. 「이름: 저장소(hf.ckpt_repo) 안 경로 -> 받아 둘 자리」
+# 저장소 안 폴더 이름은 12-16 에 실제 목록으로 확인했다. 새로 올라온 것은 `python3 scripts/exp/hf_fetch.py --list` 로 본다.
+# 용량(대략): 합친 모델 8 GB · raw_fp32 한 스텝 18 GB · resume 한 스텝 50 GB.  설명은 docs/CHECKPOINTS.md.
+checkpoints:
+  v3_start: start_models/merged_W_rlbt_s3_step20_pubfix -> ${models}/merged_W_rlbt_s3_step20_pubfix   # v3 2단계 시작 모델(v1 20스텝, rope_theta 수리판) — v3 에는 이것 하나면 된다
+  v1_step20: W_rlbt_s3_step20 -> ${models}/merged_W_rlbt_s3_step20_step20           # 평가용 합친 모델(v1). step60/100/200 도 같은 꼴
+  grpo_step20: pub_W200_grpo_s3_step20 -> ${models}/merged_pub_W200_grpo_s3_step20_step20   # 대조군 합친 모델. rlrt·rlsd_paper·sdpo·opsd 도 같은 꼴
+  v2_resume: resume/RLBT_v2_mix_decay30_to_grpo/global_step_30 -> ${ckpt}/mc_SPONT_PFX_gold_s3_r20480_t0_tr0_bw2_rp0.25_ds0.5K100l1dc30mix_pc7168_tcblind_kl0_chi0.28_mb16_base_boxed_dapoHwmixd_r20480b32/global_step_30   # v2 이어 학습(모델+옵티마이저+data.pt). 폴더 이름 = HF lineage/FOLDER_NAME.txt = --dry 의 LB
+  v2_lineage: resume/RLBT_v2_mix_decay30_to_grpo/lineage -> ${ckpt}/_lineage_v2      # v2 의 RUN_ENV.txt·FIRST_REF_PFX.json·폴더 이름(이어 학습 전 대조용)
+  grpo_resume: resume/GRPO/global_step_200 -> ${ckpt_pub}/W200_grpo_s3/global_step_200   # 대조군 이어 학습. RLRT 190 · SDPO 180 · OPSD 170 · RLSD 200 도 같은 꼴

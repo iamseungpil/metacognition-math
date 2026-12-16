@@ -5,7 +5,7 @@
 OUT_DIR/texts.jsonl 이 이미 있으면 그 시험지는 건너뛴다. 채점(summary.json)은 a79_gen.py --grade 로 시험지마다 떼어 낸다."""
 import argparse, json, os, subprocess, sys
 from pathlib import Path
-sys.path.insert(0, "/home/ubuntu/seungpil/metacognition-math")
+sys.path.insert(0, __import__("os").environ.get("RLBT_REPO") or "/home/ubuntu/seungpil/metacognition-math")
 HERE = Path(__file__).resolve().parent
 
 

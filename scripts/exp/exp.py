@@ -5,10 +5,11 @@ import os, shlex, subprocess, sys  # noqa: E401
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from paths import OVERRIDDEN, P  # noqa: E402 — configs/paths.yaml (+ paths.local.yaml, RLBT_* env)
 REPO = Path(os.environ.get("EXP_REPO") or HERE.parents[1]).resolve()
-LIVE = "/home/ubuntu/seungpil/metacognition-math"
-U = "/hdd_data/seungpil/scratch/analysis/u_checks_0925"
-DD, MODELS = "/hdd_data/seungpil/scratch/data", "/hdd_data/seungpil/scratch/models"
+LIVE, U, DD, MODELS = P["repo"], P["runcopy"], P["data"], P["models"]
+PRE = f". {LIVE}/scripts/exp/paths.sh >/dev/null && " if OVERRIDDEN else ""   # another server: the job reads the same paths; the original server: command unchanged
 COLS = ["name", "hyp", "base", "method", "data", "cap", "steps", "keeps", "seed", "model", "env", "prio", "pass", "status"]
 CTRL = ["PFX_DISTILL=0", "PFX_OPSD_K=0", "PFX_TEACHER_CTX="]   # ctrl_cont = RLBT recipe with the teacher off
 
@@ -64,7 +65,7 @@ def command(r: dict) -> str:
     if m in ("rlbt", "ctrl_cont", "cont"):
         vx = [t for t in env if t.split("=", 1)[0].startswith(("PFX_", "MC_")) or t.startswith("KL_COEF=")] + (CTRL if m == "ctrl_cont" else [])
         lk = [(k, v.replace("\\n", "\n") if k == "BN" else v) for k, v in (t.split("=", 1) for t in env if t not in vx)]   # BN: \n in the table = newline
-        kv += [("TMPDIR", "/hdd_data/seungpil/tmp"), ("SEED", r["seed"]), ("LSTEPS", r["steps"])] + opt("RL_PFX", "cap")
+        kv += [("TMPDIR", P["tmp"]), ("SEED", r["seed"]), ("LSTEPS", r["steps"])] + opt("RL_PFX", "cap")
         kv += opt("TR_DATA", "data", lambda v: path(v, DD))
         kv += opt("R2_MODEL" if m == "cont" else "MODEL_PATH", "model", lambda v: path(v, MODELS))
         kv += ([] if m == "cont" else opt("KEEPS", "keeps")) + lk + [("VX", " ".join(vx))]
@@ -79,12 +80,12 @@ def command(r: dict) -> str:
         launcher, cwd = "a176_pub_train.sh", U
     else:
         sys.exit(f"[exp] {r['name']}: method {m!r} is not runnable (closed or history row)")
-    return f"cd {cwd} && " + " ".join(f"{k}={shlex.quote(v)}" for k, v in kv) + f" bash {launcher}"
+    return f"cd {cwd} && {PRE}" + " ".join(f"{k}={shlex.quote(v)}" for k, v in kv) + f" bash {launcher}"
 
 
 def banner(r: dict) -> str:
     """§7-1 rule 7: the row to compare against and where the step metrics are logged."""
-    L = "/hdd_data/seungpil/scratch/logs"
+    L = P["logs"]
     lpfx = next((t.split("=", 1)[1] for t in shlex.split(r["env"]) if t.startswith("LPFX=")), "") if r["env"] != "-" else ""
     log = (f"{L}/pub_{lpfx}{'grpo' if r['method'] == 'stage2_grpo' else r['method'][4:]}_s{r['seed']}.log (verl step lines)" if r["method"].startswith(("pub_", "stage2"))
            else f"{L}/queue_{r['name']}.log and {L}/<lineage LA/LB of --dry>.log ([MC][PFX] step= / [MC] step= lines)")
@@ -108,7 +109,7 @@ def main(argv):
     elif mode == "--submit":
         if str(REPO) != LIVE:
             sys.exit("[exp] submit only from the live repo")
-        sys.exit(subprocess.call(["/hdd_data/seungpil/envs/simplerl/bin/python", f"{LIVE}/scripts/local/gpu_queue.py", "submit", "--name", name,
+        sys.exit(subprocess.call([P["env_cpu"] + "/bin/python", f"{LIVE}/scripts/local/gpu_queue.py", "submit", "--name", name,
                                   "--priority", r["prio"], "--need-mb", "70000", "--cmd", cmd]))
     else:
         sys.exit(f"[exp] unknown mode {mode}")

@@ -2,7 +2,7 @@
 grade_math(full response text, gold). verl custom_reward_function entry (name=compute_score)."""
 import sys
 
-sys.path.insert(0, "/home/ubuntu/seungpil/metacognition-math")
+sys.path.insert(0, __import__("os").environ.get("RLBT_REPO") or "/home/ubuntu/seungpil/metacognition-math")
 from mc.grade import boxed_answer, grade_math
 
 

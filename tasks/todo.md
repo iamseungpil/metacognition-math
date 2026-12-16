@@ -52,6 +52,10 @@ v3 의 시작 모델: `models/merged_W_rlbt_s3_step20_pubfix` = HF 맨 위 `W_rl
 - [ ] `scripts/exp/an_train_curve.py` 에 v2 · v3 더하기. 평가 · 대기 진입점(a266 · a267 · a268)을 `scripts/exp/` 로.
 - [ ] 공개 코드 런처(`a176_pub_train.sh`)의 저장 간격 10스텝 고정을 손잡이로(느린 실행에서 첫 점이 하루 뒤에야 나옴).
 - [ ] mc/ 의 닫힌 스위치 약 450 ~ 550줄 지우기(정리 전후 같은 명령 · 같은 스텝 1 지표).
+  - [x] 12-16: `PFX_RLSD` · `PFX_RLSD_EPS` 지움(115줄). CPU 테스트와 v2 `--dry-run` 출력은 같음. **스텝 1 지표는 GPU 에서 아직 안 봄** — 다음 RLBT 실행의 스텝 1 을 기준 행과 대조.
+- [x] 12-16 경로 한곳 관리: `configs/paths.yaml`(+ `paths.local.yaml`) · `scripts/exp/paths.py` · 내려받기 `scripts/exp/hf_fetch.py` · 문서 `docs/CHECKPOINTS.md` · `docs/STRUCTURE.md`. 원래 서버의 명령은 그대로.
+- [x] 12-16 생각 모드 형식(`MC_THINK=1` 일 때만): 생각 안 = 첫 시도, `</think>` 뒤 = 최종 답(`mc/grade.py` `first_spans` · `answer_part`). 공개 코드 런처는 `PUB_THINK=true` 면 같은 채점, 평가는 T .6 · top-p .95 · 폴더 꼬리표 `t`.
+- [ ] 생각 모드 사전 확인(GPU 없음): `python3 scripts/exp/an_think_format.py q17=<1.7B 생각 답안> q8=<8B 생각 답안>` — `box_in_think` 가 낮으면 RLBT 행이 모자라고, `rest_frac` 이 작으면 이어쓰기가 배울 구간이 짧다. 결과를 보고 1.7B · 8B 실험 행을 쓴다.
 
 ## 사용자 답 대기
 - [ ] 다음 GPU 서비스의 카드 종류와 장수(학습은 카드당 66 ~ 80 GB).

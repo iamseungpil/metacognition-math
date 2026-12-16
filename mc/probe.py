@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mc import context as ctx
 from mc.eval import paired_bootstrap
-from mc.grade import answers_equivalent_loose, boxed_answer, boxed_spans, grade_answer, selftest
+from mc.grade import answer_part, answers_equivalent_loose, boxed_answer, boxed_spans, first_spans, grade_answer, selftest
 from mc.rollout import build_engine, merged_model
 
 PREFIX_BUDGET = int(os.environ.get("MC_PREFIX_BUDGET") or 10240)   #: 앞부분(≤8,192 토큰 롤아웃에서 자름)+프롬프트 여유 — max_model_len 에 더한다(생각 모드 11-06: 덮어씀)
@@ -54,7 +54,7 @@ STEP_RE = re.compile(r"#+\s*(?:step|case|subcase|part)|\*\*case|^#+ ", re.I | re
 
 def committed_first_box(text: str) -> bool | None:
     r"""첫 `\boxed` 가 «약속한 첫 답»인가(수정 22 (ii)) — text = 응답 전체(첫 박스 뒤 본문 포함). 박스가 없으면 None. 이어짐 = 박스 뒤 같은 줄에 `$`·구두점·`\quad`·`\text{…}`·`(1)` 말고 본문이 있다(«…= \boxed{3} at x = 0»)."""
-    sp = boxed_spans(text)
+    sp = first_spans(text)
     if not sp:
         return None
     _, a, b = sp[0]
@@ -86,7 +86,7 @@ def select(prefixes: list[dict], n_wrong: int, n_right: int, seed: int) -> list[
 def score(prefix: str, cont: str, gold: str) -> dict:
     """앞부분의 **마지막** 박스(= 약속한 첫 답 A0; 수정 22 앞부분은 그 앞에 중간 박스가 있을 수 있다) 뒤 이어쓰기에 박스가 있으면 다시 열었다, 그 마지막 답이 A0 와 loose 동치가 아니면 바꿨다(앞부분 박스 1개면 `revision_zone(full)` 과 같다). meta = 앞 200자 메타 말투, format = 되짚음 ∧ 메타 말 없음, committed = 첫 박스가 약속한 답(글자 규칙 — 측정 전용)."""
     full, cb = prefix + cont, boxed_spans(cont)
-    ok, meta = bool(grade_answer(boxed_answer(full) or "", gold)), bool(META_RE.search(cont[:META_CHARS]))
+    ok, meta = bool(grade_answer(boxed_answer(answer_part(full)) or "", gold)), bool(META_RE.search(cont[:META_CHARS]))
     z = bool(cb)
     return {"reopen": z, "revised": z and not answers_equivalent_loose(boxed_answer(prefix) or "", cb[-1][0]),
             "final_correct": ok, "broke": not ok, "meta": meta, "format": z and not meta,

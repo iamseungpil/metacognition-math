@@ -16,8 +16,8 @@
 set -euo pipefail
 case " ${VX:-} " in *" LR="*|*" ROLLOUT_N="*|*" PFX_BREAK_W="*|*" PFX_REP="*) echo "[rlbt] VX must not set LR/ROLLOUT_N/PFX_BREAK_W/PFX_REP (use LRV/ROLLN/BW/REPC)" >&2; exit 2 ;; esac
 cd "${RLBT_REPO:-/home/ubuntu/seungpil/metacognition-math}"
-export PROMPT_VARIANT=${PROMPT_VARIANT:-plain} HF_HOME=/hdd_data/seungpil/scratch/hf_home VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
-D=/hdd_data/seungpil/scratch; KP=$D/checkpoints/keep_hedge
+export PROMPT_VARIANT=${PROMPT_VARIANT:-plain} HF_HOME=${RLBT_HF_HOME:-/hdd_data/seungpil/scratch/hf_home} VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
+D=${RLBT_WORK:-/hdd_data/seungpil/scratch}; KP=${RLBT_CKPT_RLBT:-$D/checkpoints/keep_hedge}   # configs/paths.yaml: `source scripts/exp/paths.sh` sets RLBT_*; unset = the original server
 SD=${SEED:-3}; RL=${RL_PFX:-7168}; MP=${MP_OVERRIDE:-9000}; TB=${TB_OVERRIDE:-32}; SMK=$([ "${SMOKE:-}" = 1 ] && echo _smk || true)
 TR=${TR_DATA:-$D/data/mc_pfx_hedge_route.parquet}; KEEPS=${KEEPS:-20 40 60 80 100}
 [ -s "$TR" ] || { echo "[rlbt] no data: $TR" >&2; exit 3; }
@@ -41,7 +41,7 @@ train() {     # $1=TAG $2=STEPS $3=extra env $4=lineage dir
     echo "[rlbt] $4 already at steps=$2"; return 0
   fi
   ${PRINT_CMD:+echo "[rlbt] CMD"} env $U $BASEX $3 ${BN:+"PFX_BLIND_NOTE=$BN"} VLLM_UTIL=0.4 PFX_TRUNC=${TRUNC:-zero} PFX_BREAK_W=${BW:-2} PFX_REP=${REPC:-0.25} ROLLOUT_N=${ROLLN:-8} LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=${WKEY:-sample_weight} LR=${LRV:-1e-6} \
-    CLIP_HIGH=${CHI:-0.28} MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP ${CL:+"CKPT_LOAD=$CL"} DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=/hdd_data/seungpil/envs/verl09 \
+    CLIP_HIGH=${CHI:-0.28} MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP ${CL:+"CKPT_LOAD=$CL"} DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=${RLBT_ENV_VERL:-/hdd_data/seungpil/envs/verl09} \
     EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-$([ -n "$SMK" ] && echo 0 || echo 10)} TAG=$1 DATA_TRAIN=$TR bash mc/run.sh SPONT_PFX $SD $2
 }
 LS=${LSTEPS:-100}; KS=; for s in $KEEPS; do if [ "$s" -le "$LS" ]; then KS="$KS $s"; fi; done

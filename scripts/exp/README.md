@@ -13,6 +13,9 @@
 | `curve.py` | Learning curves from the one-set evaluation summaries: one CSV and one PNG. |
 | `an_token_budget.py` | Accuracy at an equal test-token budget from existing evaluation outputs (no generation). |
 | `an_token_budget_fig.py` | Figure of that table: 5-set accuracy against the answer-token budget, one line per method (needs the `pbanana` Python). |
+| `paths.py` / `paths.sh` | Read `configs/paths.yaml` (+ `paths.local.yaml`, `RLBT_*` env): every path and checkpoint location in one place. Other server: `docs/CHECKPOINTS.md`. |
+| `hf_fetch.py` | Downloads checkpoints and data from Hugging Face into the paths of `configs/paths.yaml` (`--list`, `--dry`, registry names). |
+| `an_think_format.py` | CPU check of stored thinking-mode answers: how often the first box is inside the thinking block (run before thinking-mode RLBT). |
 | `hf_sync.py` | Backs up the public-setting runs to private Hugging Face repos and checks sizes and hashes. |
 | `README.md` | This file. |
 
@@ -52,9 +55,9 @@ Columns (tab-separated, 14 fields, `-` = none/default):
 Old launchers are in `scripts/launch/` and `archive/`; new experiments do not add launchers.
 
 ## Continue on another machine (12-15 handover)
-Full instructions: top of `docs/INTENT.md`. Short form:
+Paths and downloads: `docs/CHECKPOINTS.md` (write `configs/paths.local.yaml`, then `python3 scripts/exp/hf_fetch.py v3_start`). Where things are: `docs/STRUCTURE.md`. Plan: top of `docs/INTENT.md`. Short form:
 - Checkpoints: public HF model repo `iamseungpil/rlbt-w200-ckpt`. `resume/<VERSION>/global_step_N/` = full state (model, optimizer, `data.pt`); `raw_fp32/<VERSION>/step_NNN/` = model only; top-level `<NAME>_stepN/` = merged models for evaluation.
 - Versions: `RLBT_v1_cont_coef1to025` (row `rl_W_rlbt_s3_L200`, done) · `RLBT_v2_mix_decay30_to_grpo` (row `rl_Wmix_rlbt_s3_L200`, saved step 30) · `RLBT_v3_2stage_v1step20_then_grpo` (row `rl_W2s_rlbt20grpo_s3_L180`, not started; see `tasks/todo.md`) · `GRPO` 200 · `RLRT` 190 · `RLSD` 200 (done) · `SDPO` 180 · `OPSD` 170.
 - Resume a control: put the state at `checkpoints/pub/W200_<arm>_s3/global_step_N`, write N into `latest_checkpointed_iteration.txt` there, run `bash scripts/exp/train.sh rl_W_<arm>_s3_L200 --submit` (resume is automatic; `--print` shows the command).
-- Resume RLBT v2: put the state in the stage-B lineage folder (name in `docs/INTENT.md`), write 20 into `latest_checkpointed_iteration.txt`, run `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. `RUN_ENV.txt`, `FIRST_REF_PFX.json` and the folder name are on HF under `resume/<VERSION>/lineage/`; package lists under `env/`.
+- Resume RLBT v2: put the state in the stage-B lineage folder (name in `docs/INTENT.md`), write 30 (the last saved step) into `latest_checkpointed_iteration.txt`, run `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. `RUN_ENV.txt`, `FIRST_REF_PFX.json` and the folder name are on HF under `resume/<VERSION>/lineage/`; package lists under `env/`.
 - Evaluate: `PROMPT_VARIANT=base_boxed EVAL_K=4 bash scripts/launch/a266_one_set_eval.sh NAME MODEL_DIR aime24` (sets: aime24 aime25 aime26 hmmt25 hmmt26; `EVAL_K=16` for the judgment), then `python scripts/exp/eqstep.py`.

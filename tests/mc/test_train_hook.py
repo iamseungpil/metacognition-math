@@ -27,7 +27,7 @@ def test_label_outcome_and_deleted_knobs(monkeypatch):
         with pytest.raises(ValueError):
             H.label_mode() if k == "LABEL" else H.outcome_mode()
     monkeypatch.delenv("OUTCOME_MODE")
-    assert {"PFX_REP_HARD", "PFX_ROUTE", "MC_DUMP_ADV", "PFX_DISTILL_START", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR"} <= set(H.DELETED_KNOBS) and "PFX_RLSD" not in H.DELETED_KNOBS
+    assert {"PFX_REP_HARD", "PFX_ROUTE", "MC_DUMP_ADV", "PFX_DISTILL_START", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR", "PFX_RLSD"} <= set(H.DELETED_KNOBS)
     for k in (*H.DELETED_KNOBS, "PMI2_X"):
         monkeypatch.setenv(k, "1")
         with pytest.raises(ValueError, match="지운 손잡이"):

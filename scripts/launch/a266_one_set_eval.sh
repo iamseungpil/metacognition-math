@@ -10,18 +10,20 @@
 # NAME must end in _step<N>. Output $D/eval/f_${NAME}_<set>/ (same names as a117c/a157, so pt.py reads them).
 set -uo pipefail
 NAME=${1:?NAME}; M=${2:?MODEL_DIR}; shift 2
-cd /home/ubuntu/seungpil/metacognition-math
+cd "${RLBT_REPO:-/home/ubuntu/seungpil/metacognition-math}"   # configs/paths.yaml: `source scripts/exp/paths.sh` sets RLBT_*; unset = the original server
 case ${PROMPT_VARIANT:-} in plain) VT= ;; base_boxed) VT=bb ;; *) echo "[a266] PROMPT_VARIANT must be plain|base_boxed" >&2; exit 2 ;; esac
-export PROMPT_VARIANT HF_HOME=/hdd_data/seungpil/scratch/hf_home HF_DATASETS_OFFLINE=1 VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=/hdd_data/seungpil/tmp
-PY=/hdd_data/seungpil/envs/verl09/bin/python; D=/hdd_data/seungpil/scratch; R=$D/eval
+export PROMPT_VARIANT HF_HOME=${RLBT_HF_HOME:-/hdd_data/seungpil/scratch/hf_home} HF_DATASETS_OFFLINE=${HF_DATASETS_OFFLINE:-1} VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=${RLBT_TMP:-/hdd_data/seungpil/tmp}
+PY=${RLBT_ENV_VERL:-/hdd_data/seungpil/envs/verl09}/bin/python; D=${RLBT_WORK:-/hdd_data/seungpil/scratch}; R=${RLBT_EVAL:-$D/eval}; A=${RLBT_RUNCOPY:-$D/analysis/u_checks_0925}
 S="--temperature 0.7 --top_p 0.8 --top_k 20 --max_tokens 38912 --seed 11"
+# 12-16 thinking: MC_THINK=1 -> the sampling values Qwen3 gives for thinking (T .6, top-p .95), output dirs tagged t (f4bbt_...), grading after </think>.
+TT=; if [ "${MC_THINK:-0}" = 1 ]; then export MC_THINK; TT=t; S="--temperature 0.6 --top_p 0.95 --top_k 20 --max_tokens ${EVAL_MAX_TOKENS:-38912} --seed 11"; fi
 if [ ! -s $M/model.safetensors ] && [ ! -s $M/config.json ]; then   # a266: an HF dir (config.json, e.g. the sharded base model) is used as is (= a258)
   ST=${NAME##*_step}; G=$D/checkpoints/keep_hedge_m/$NAME/global_step_$ST; mkdir -p $G; ln -sfn $M $G/actor
   M=$(flock $D/checkpoints/keep_hedge_m/$NAME.lock $PY -m mc.probe --merge_only $G/actor | tail -1)
 fi
 [ -s $M/model.safetensors ] || ls $M/*safetensors* >/dev/null 2>&1 || { echo "[a232b] no model: $M" >&2; exit 3; }
 rc=0; EK=${EVAL_K:-16}; case $EK in ''|*[!0-9]*) echo "[a265] EVAL_K must be a number" >&2; exit 2 ;; esac
-OP=f; [ "$EK" = 16 ] || OP=f$EK; OP=$OP$VT
+OP=f; [ "$EK" = 16 ] || OP=f$EK; OP=$OP$VT$TT
 for s in "$@"; do
   case $s in
     aime24) B=hf:HuggingFaceH4/aime_2024:train; K=$EK ;;
@@ -35,7 +37,7 @@ for s in "$@"; do
   O=$R/${OP}_${NAME}_$s
   if [ -s $O/texts.jsonl ]; then echo "[a232b] $s already done"; continue; fi
   echo "[a232b] $(date +%m-%d_%H:%M) start $s"
-  $PY $D/analysis/u_checks_0925/a79_gen_multi.py --protocol single --model_path $M --k $K $S --bench $O=$B \
+  $PY $A/a79_gen_multi.py --protocol single --model_path $M --k $K $S --bench $O=$B \
     && echo "[a232b] $(date +%m-%d_%H:%M) done $s" || { echo "[a232b] $(date +%m-%d_%H:%M) FAILED $s"; rc=1; }
 done
 exit $rc

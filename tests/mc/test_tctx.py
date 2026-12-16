@@ -76,30 +76,3 @@ def test_same_control_teacher_context_equals_student_context(pfx_env, monkeypatc
     with pytest.raises(ValueError, match="지운 손잡이"):   # 12-04: PFX_OPSD_SHUF placebo removed
         _pfx_run(monkeypatch, PFX_DISTILL="0.5", PFX_OPSD_K="4", PFX_OPSD_SHUF="1")
 
-
-def test_rlsd_ships_teacher_logp_and_constant_weight_without_kl(pfx_env, monkeypatch):
-    """a223 PFX_RLSD=1 (driver): teacher = sampled-token log p only (no top-K, no opsd_*) · `rlsd_lp` = −1 + .01t inside [k, n), 0 outside · `rlsd_mask` = m = .5 × λ: constant .5 without decay (PFX_OPSD_DECAY unset or 0, step 30), none after the decay ends · outcome adv unchanged here · misuse refused."""
-    import functools
-    _opsd_batch(monkeypatch, CASES, UIDS)
-    base, _ = _pfx_run(monkeypatch, PFX_TRUNC="zero")
-    log, d, tel, adv = _run(monkeypatch, PFX_TEACHER_CTX="blind", PFX_RLSD="1", PFX_TRUNC="zero")
-    assert [h for h, _ in log] == ["P:Q"] * 4 and "opsd_mask" not in d.keys() and torch.equal(adv, base) and tel["rlsd_lam"] == 0.5
-    for i, (k, (_, _, c)) in enumerate(zip(KS, CASES)):
-        t = torch.arange(d["rlsd_lp"].shape[1])
-        assert torch.allclose(d["rlsd_lp"][i], torch.where((t >= k) & (t < len(c)), -1.0 + 0.01 * t, torch.zeros(())), atol=1e-6) and torch.equal(d["rlsd_mask"][i], 0.5 * ((t >= k) & (t < len(c))).float())
-    pf = sys.modules[_pfx_run.__module__]
-    monkeypatch.setattr(pf, "_tr", functools.partial(pf._tr, 30))
-    _, d0, t0, _ = _run(monkeypatch, PFX_TEACHER_CTX="blind", PFX_RLSD="1", PFX_TRUNC="zero", PFX_OPSD_DECAY="0", PFX_RLSD_EPS="0.5")
-    assert t0["rlsd_lam"] == 0.5 and torch.equal(d0["rlsd_mask"], d["rlsd_mask"])                        # no decay: m stays .5 at step 30
-    _, d5, _, adv5 = _run(monkeypatch, PFX_TEACHER_CTX="blind", PFX_RLSD="1", PFX_TRUNC="zero", PFX_OPSD_DECAY="20")
-    assert torch.equal(adv5, base) and "rlsd_mask" not in d5.keys()                                       # decay ended: plain GRPO
-    for env in ({"PFX_TEACHER_CTX": ""}, {"PFX_MIX": "1", "PFX_OPSD_DECAY": "20"}, {"PFX_OPSD_COEF": "0.25"}, {"PFX_RLSD": "2"}, {"PFX_RLSD_EPS": "1.5"}, {"PFX_RLSD": "", "PFX_RLSD_EPS": "0.5"}, {"PFX_RLSD": "kl", "PFX_TEACHER_CTX": ""}, {"PFX_RLSD": "kl", "PFX_MIX": "1", "PFX_OPSD_DECAY": "20"}):
-        with pytest.raises(ValueError, match="PFX_RLSD"):
-            _pfx_run(monkeypatch, **{"PFX_DISTILL": "0.5", "PFX_OPSD_K": "4", "PFX_TEACHER_CTX": "blind", "PFX_RLSD": "1", **env})
-
-
-def test_rlsd_kl_ships_both_from_one_topk_forward(pfx_env, monkeypatch):
-    """12-07 PFX_RLSD=kl: one top-K forward → opsd_* (KL) and rlsd_* (m = .5 × KL weight) · PFX_OPSD_COEF≠1 allowed · sampled log p = its top-K entry, else the min of K."""
-    log, d, _, _ = _run(monkeypatch, PFX_TEACHER_CTX="blind", PFX_RLSD="kl", PFX_TRUNC="zero", PFX_OPSD_COEF="0.25")
-    assert len(log) == 4 and torch.equal(d["rlsd_mask"], 0.5 * d["opsd_mask"]) and T.CTX["trainer"].mc_opsd[0] == 4 and torch.allclose(d["rlsd_lp"][w := d["opsd_mask"] > 0], d["opsd_lp"][w].float().min(-1).values, atol=5e-3)
-    assert H.topk_sampled_lp(type("D", (), {"batch": {"responses": torch.tensor([[0, 7, 4]])}}), {0: (1, 3, (torch.tensor([[5, 7, 9], [1, 2, 3]]), torch.tensor([[-.1, -.2, -.3], [-.4, -.5, -.6]])))}, [3]) == {0: (1, 3, pytest.approx([-.2, -.6]))}   # 7 in top K → −.2 · 4 not → min −.6

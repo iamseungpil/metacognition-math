@@ -57,3 +57,6 @@ outputs/
 tea_debug.log
 .jev-loop/
 .jev-audit/
+
+# 서버별 경로 덮어쓰기(configs/paths.yaml 참조)
+/configs/paths.local.yaml

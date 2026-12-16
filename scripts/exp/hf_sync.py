@@ -5,10 +5,11 @@
 Needs HF_TOKEN (set -a; source /home/ubuntu/seungpil/.env; set +a). A file with a token-like string is never sent.
 After each group: every sent file must have the same size on HF, and the same sha256 when HF stores it as LFS."""
 import glob, hashlib, os, re, sys, tarfile, time
+import sys as _s, os as _o; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); from paths import P, HF  # noqa: E401,E702 — configs/paths.yaml
 from huggingface_hub import CommitOperationAdd, HfApi
 
-D, REPO = "/hdd_data/seungpil/scratch", "/home/ubuntu/seungpil/metacognition-math"
-DS, MS, TAG = "iamseungpil/metacot-cd9-data", "iamseungpil/rlbt-w200-ckpt", "w200_1212"
+D, REPO = P["work"], P["repo"]
+DS, MS, TAG = HF["data_repo"], HF["ckpt_repo"], "w200_1212"
 DRY, MODELS = "--dry" in sys.argv, "--models" in sys.argv
 SECRET = re.compile(rb"hf_[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_\w{30,}|wandb_v1_\w{20,}|olp_[A-Za-z0-9]{20,}|WANDB_API_KEY *= *['\"]?[0-9a-f]{20,}")
 api = None if DRY else HfApi(token=os.environ["HF_TOKEN"])
@@ -61,7 +62,7 @@ logs = [(p, os.path.basename(p)) for pat in ("pub_W200_*", "queue_rl_W_*", "a26?
 for d in sorted(glob.glob(f"{D}/checkpoints/mc_*dapoHw*_r7168b32")):   # RLBT and analysis runs: step records and the run's environment
     logs += [(f"{d}/{f}", re.search(r"dapoH(w[a-z]+)_", d).group(1) + "/" + f) for f in ("pfx_rollouts.jsonl", "RUN_ENV.txt", "FIRST_REF_PFX.json")]
 send(DS, "dataset", [(p, f"logs_{TAG}/{r}") for p, r in logs if os.path.isfile(p) and os.path.getsize(p) < 3e8], "training logs")
-snap = f"/hdd_data/seungpil/tmp/metacognition-math_{time.strftime('%Y%m%d')}.tar.gz"
+snap = f"{P['tmp']}/metacognition-math_{time.strftime('%Y%m%d')}.tar.gz"
 skip = lambda t: None if any(x in t.name.split("/") for x in (".git", "__pycache__")) or os.path.basename(t.name).startswith(".env") or t.size > 5e7 else t
 with tarfile.open(snap, "w:gz") as tf:   # working tree of the active code and documents (the git remote is public and holds only part of it)
     for x in ("mc", "tests/mc", "scripts", "configs", "docs", "tasks", "CLAUDE.md", "paper_rlbt", "paper", "archive/launch_closed_1213", "archive/exp_closed_1213"):

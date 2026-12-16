@@ -87,11 +87,11 @@ def cmd_gen1(a):
 def first_cut(text, tok):
     """(prefix, first answer, box index) or (None, reason, None): first of the first 8 boxes (BOX_CAP, as a265_pfx --cut first) that is not
     an intermediate value (mc.probe.intermediate_box); cut at the token end of its closing brace (mc.pool._tok_end, the recipe's cut)."""
-    from mc.grade import boxed_spans
+    from mc.grade import first_spans
     from mc.pool import _tok_end
     from mc.probe import intermediate_box
     from mc.shift_check import BOX_CAP
-    sp = boxed_spans(text)
+    sp = first_spans(text)
     if not sp:
         return None, "no_box", None
     k = next((i for i, (_, s, e) in enumerate(sp[:BOX_CAP]) if not intermediate_box(text, s, e)), None)
@@ -150,11 +150,11 @@ def cmd_gen2(a):
 
 
 def summarize(rows, conts):
-    from mc.grade import boxed_spans, grade_answer, parse_options
+    from mc.grade import answer_part, boxed_answer, grade_answer, parse_options
     c = {r["rid"]: r for r in conts}; per = []
     for r in rows.itertuples():
         g = c[r.rid]; opt = parse_options(r.problem)
-        right = [bool(grade_answer(boxed_spans(r.prefix + t)[-1][0], r.gold, opt)) for t in g["texts"]]
+        right = [bool(grade_answer(boxed_answer(answer_part(r.prefix + t)) or "", r.gold, opt)) for t in g["texts"]]
         per.append(dict(fr=bool(r.first_right), right=right, tok=g["n_tok"], cap=[f == "length" for f in g["finish"]],
                         im_end=[s == 151645 for s in g.get("stop_reason", [])]))
     mixed = lambda ps: round(32 * float(np.mean([0 < sum(p["right"]) < len(p["right"]) for p in ps])), 2) if ps else None   # noqa: E731

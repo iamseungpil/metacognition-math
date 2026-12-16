@@ -21,7 +21,7 @@ import pandas as pd
 from transformers import AutoTokenizer
 from mc import context as ctx
 from mc import pool as mp
-from mc.grade import boxed_spans
+from mc.grade import first_spans
 from mc.shift_check import BOX_CAP
 
 D = "/hdd_data/seungpil/scratch/"; S = D + "data/std3200/"; MAXP = 9000
@@ -91,7 +91,7 @@ def main():
         from mc.probe import intermediate_box; n_fb = 0
         with open(bs, "w") as fh:
             for x in open(tx):
-                r = json.loads(x); sp = boxed_spans(r["text"])[:BOX_CAP]
+                r = json.loads(x); sp = first_spans(r["text"])[:BOX_CAP]
                 if not sp:
                     continue
                 offs = tok(r["text"], return_offsets_mapping=True, add_special_tokens=False)["offset_mapping"]

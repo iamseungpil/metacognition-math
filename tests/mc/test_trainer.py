@@ -208,7 +208,6 @@ def test_run_sh_pfx_lineage_suffixes(tmp_path):
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="doubt", KL_COEF="0") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcdoubt_kl0_p1333sw"      # 수정 98
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="route") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcroute_p1333sw"
     assert lineage(PFX_DISTILL="0.5", PFX_OPSD_K="32", PFX_TEACHER_CTX="same") == "mc_SPONT_PFX_gold_s2_r4096_ds0.5K32_tcsame_p1333sw"   # 통제군 계보
-    assert lineage(PFX_TEACHER_CTX="blind", KL_COEF="0", PFX_RLSD="1") == "mc_SPONT_PFX_gold_s2_r4096_tcblind_kl0_rlsd_p1333sw" and lineage(PFX_RLSD="1", PFX_RLSD_EPS="0.5") == "mc_SPONT_PFX_gold_s2_r4096_rlsde0.5_p1333sw" and lineage(PFX_RLSD="kl", PFX_RLSD_EPS="0.5") == "mc_SPONT_PFX_gold_s2_r4096_rlsdkle0.5_p1333sw"
     assert r"checkpoint.load_contents=\[model\]" in sh({**base, "CKPT_LOAD": "[model]"}) and "load_contents" not in sh(base)   # launcher: start from a kept model
     for k in ("PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACHER"):
         bad = run_sh({**base, k: "4"})

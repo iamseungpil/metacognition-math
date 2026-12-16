@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mc import context as ctx
 from mc.credit import label_correct
-from mc.grade import boxed_spans, grade_answer, grade_math, parse_options, revision_zone
+from mc.grade import first_spans, grade_answer, grade_math, parse_options, revision_zone
 
 #: state 선별이 남기는 상태 — ALL_SAME(수정률 2.05%)과 NOANS(예산 절단 인공물, 구간 불성립)를 뺀다.
 KEEP_STATES = ("DOMINANT", "SPLIT", "SCATTER")
@@ -57,7 +57,7 @@ def rollout_records(src: dict, p: int, texts: list[str], variant: str, tok=None)
     uid = hashlib.md5(str(src["problem"]).encode()).hexdigest()[:12]
     out = []
     for j, t in enumerate(texts):
-        z, sp = revision_zone(t), boxed_spans(t)
+        z, sp = revision_zone(t), first_spans(t)
         first = sp[0][0] if sp else ""
         fm = label_correct(first, label="majority", sib_answers=finals, self_idx=j)
         rev = bool(z and z["revised"])
@@ -72,7 +72,7 @@ def rollout_records(src: dict, p: int, texts: list[str], variant: str, tok=None)
 
 def first_box_cut(text: str, tok=None) -> int | None:
     r"""첫 `\boxed{…}` 닫는 괄호 바로 뒤 위치(없으면 None) — 탐침·PFX 앞부분을 자르는 유일한 자리. `tok` 을 주면 그 괄호를 담은 **토큰의 끝**으로 민다: 정책은 `}\n`·`}}\n`·`}$` 를 한 토큰으로 내므로(0923 검토 62%) 맨 `}` 에서 끊으면 정책이 스스로는 서지 않는 경계에서 «다시 볼까» 를 배우게 된다."""
-    sp = boxed_spans(text)
+    sp = first_spans(text)
     return _tok_end(text, sp[0][2], tok) if sp else None
 
 
@@ -102,12 +102,12 @@ def pfx_commit_records(texts: list[dict], box_rows: list[dict], thr: float = 0.5
     recs, seen, none_, n_noveto = [], {}, 0, 0
     for r in (t for t in texts if bool(t["selected"]) == selected):
         j = seen[str(r["uid"])] = seen.get(str(r["uid"]), -1) + 1
-        if not boxed_spans(r["text"]):
+        if not first_spans(r["text"]):
             continue
         b = boxes[str(r["uid"])].pop(0)
-        if b["boxes"][0]["answer"] != boxed_spans(r["text"])[0][0]:
+        if b["boxes"][0]["answer"] != first_spans(r["text"])[0][0]:
             raise SystemExit(f"[MC][PFX] 박스 점수 순서가 롤아웃과 어긋난다: {r['uid']}:{j}")
-        sp = boxed_spans(r["text"])
+        sp = first_spans(r["text"])
         ok = [x for x in b["boxes"] if (x["commit_weight"] or 0) >= thr]
         n_noveto += bool(ok)
         k = next((x for x in ok if not (veto and intermediate_box(r["text"], sp[x["k"]][1], sp[x["k"]][2]))), None)
@@ -124,7 +124,7 @@ def pfx_commit_records(texts: list[dict], box_rows: list[dict], thr: float = 0.5
         r["weight"] = len(recs) / (2 * (n_w if r["first_wrong"] else len(recs) - n_w))
     ws = [r["weight"] for r in recs]
     return recs, {"n_rollouts": sum(bool(t["selected"]) == selected for t in texts), "n_no_box": sum(
-        bool(t["selected"]) == selected and not boxed_spans(t["text"]) for t in texts), "n_no_committed_box": none_,
+        bool(t["selected"]) == selected and not first_spans(t["text"]) for t in texts), "n_no_committed_box": none_,
         "veto": veto, "n_rows_without_veto": n_noveto, "n_rows": len(recs),
         "n_wrong": n_w, "n_right": len(recs) - n_w, "n_choice": sum(r["choice"] for r in recs),
         "box_k_hist": {k: sum(r["box_k"] == k for r in recs) for k in sorted({r["box_k"] for r in recs})},

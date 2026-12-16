@@ -6,6 +6,7 @@ r"""채점 — `\boxed` 추출 · math_verify 채점 · 답 동치. mc/ 의 단�
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Sequence
 
@@ -35,6 +36,26 @@ def boxed_spans(text: str, *, exclude: Sequence[tuple[int, int]] = ()) -> list[t
     return out
 
 
+def _think() -> bool:
+    return os.environ.get("MC_THINK") == "1"   # 값 검사는 `mc.context.think_on`(여기는 context 를 import 할 수 없다)
+
+
+def think_part(text: str) -> str:
+    r"""«첫 시도» 구역. `MC_THINK=1`: 첫 `</think>` 앞(생각 블록 안; 안 닫혔으면 전부) · 꺼짐: 글 전체. 글의 앞머리이므로 박스 오프셋이 그대로 맞는다."""
+    return (text or "").split("</think>", 1)[0] if _think() else (text or "")
+
+
+def answer_part(text: str) -> str:
+    r"""«최종 답» 구역. `MC_THINK=1` 이고 `<think>` 로 연 글: 마지막 `</think>` 뒤만 — 닫히지 않은 생각은 답 없음(""; DeepScaleR 규칙). 꺼짐 · `<think>` 없는 글(합성 박스 등): 그대로."""
+    t = text or ""
+    return t if not (_think() and "<think>" in t) else t.rsplit("</think>", 1)[1] if "</think>" in t else ""
+
+
+def first_spans(text: str) -> list[tuple[str, int, int]]:
+    r"""첫 답 후보 박스 = `think_part` 안의 박스(자르는 자리 · 약속 판정 · 첫 답 정오가 모두 이것을 쓴다). 꺼짐이면 `boxed_spans` 와 같다."""
+    return boxed_spans(think_part(text))
+
+
 def boxed_answer(text: str) -> str | None:
     r"""**마지막** `\boxed{...}` 안의 문자열(최종 답 규약). 없으면 None."""
     sp = boxed_spans(text)
@@ -42,8 +63,8 @@ def boxed_answer(text: str) -> str | None:
 
 
 def first_boxed(text: str) -> str | None:
-    r"""**첫** `\boxed{...}` 안의 문자열. 없으면 None."""
-    sp = boxed_spans(text)
+    r"""**첫** `\boxed{...}` 안의 문자열(`first_spans`). 없으면 None."""
+    sp = first_spans(text)
     return sp[0][0] if sp else None
 
 
@@ -185,7 +206,7 @@ def grade_math(pred_text: str, gold: str) -> bool:
     from math_verify import parse, verify  # noqa: PLC0415
 
     g = str(gold)
-    pred = str(pred_text or "")
+    pred = answer_part(str(pred_text or ""))   # MC_THINK=1: </think> 뒤만 채점
 
     def _p(x: str):
         try:

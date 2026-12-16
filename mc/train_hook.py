@@ -39,8 +39,7 @@ def knobs() -> dict:
     k = {"trunc": (os.environ.get("PFX_TRUNC") or "keep").strip().lower(), "trunc_r": _f("PFX_TRUNC_R", 0.0), "rep": _f("PFX_REP", 0.0),
          "beta": _f("PFX_DISTILL", 0.0), "K": int(_f("PFX_OPSD_K", 0)), "tc": tctx_mode(),
          "dec": _f("PFX_OPSD_DECAY", 0.0), "bw": _f("PFX_BREAK_W", 1.0), "note": os.environ.get("PFX_BLIND_NOTE", ""),
-         "mix": os.environ.get("PFX_MIX") or "", "cap": int(_f("PFX_CAP", 0)),
-         "rlsd": os.environ.get("PFX_RLSD") or "", "eps": _f("PFX_RLSD_EPS", -1.0), "gate": os.environ.get("PFX_OPSD_GATE") or ""}
+         "mix": os.environ.get("PFX_MIX") or "", "cap": int(_f("PFX_CAP", 0)), "gate": os.environ.get("PFX_OPSD_GATE") or ""}
     if k["trunc"] not in ("keep", "mask", "zero", "newbox"):
         raise ValueError(f"[MC] PFX_TRUNC={k['trunc']!r} — keep|mask|zero|newbox (loop 42 는 실패로 삭제; zero = 10-22 표준 verl·RLRT GRPO 대조)")
     K, beta, tc = k["K"], k["beta"], k["tc"]
@@ -50,10 +49,8 @@ def knobs() -> dict:
         raise ValueError("[MC] PFX_OPSD_DECAY(11-16) ≥ 0 · PFX_OPSD_K>0 필요")
     if k["mix"] not in ("", "1") or (k["mix"] and k["dec"] <= 0) or k["cap"] < 0:
         raise ValueError("[MC] PFX_MIX=1 needs PFX_OPSD_DECAY>0 (the row mix follows λ) · PFX_CAP ≥ 0")
-    if k["rlsd"] not in ("", "1", "kl") or (k["rlsd"] and (not tc or k["mix"] or (k["rlsd"] == "1" and _f("PFX_OPSD_COEF", 1.0) != 1.0))) or (k["eps"] != -1.0 and not (k["rlsd"] and 0 < k["eps"] < 1)):
-        raise ValueError("[MC] PFX_RLSD=1|kl needs PFX_TEACHER_CTX; not with PFX_MIX; =1 not with PFX_OPSD_COEF≠1 (no KL term; kl: COEF scales the KL only) · PFX_RLSD_EPS in (0, 1), only with PFX_RLSD")
-    if k["gate"] not in ("", "outcome") or (k["gate"] and (not K or not tc or k["rlsd"] or k["mix"])):
-        raise ValueError("[MC] PFX_OPSD_GATE=outcome needs PFX_OPSD_K>0 and PFX_TEACHER_CTX; not with PFX_RLSD or PFX_MIX")
+    if k["gate"] not in ("", "outcome") or (k["gate"] and (not K or not tc or k["mix"])):
+        raise ValueError("[MC] PFX_OPSD_GATE=outcome needs PFX_OPSD_K>0 and PFX_TEACHER_CTX; not with PFX_MIX")
     return k
 
 
@@ -100,7 +97,7 @@ DELETED_KNOBS = ("W_PMI2", "PFX_CHECK_COST", "PFX_CHECK_W", "PFX_RIGHT_SHARE", "
                  "PFX_VERDICT_SRC", "PFX_PROBE_TAU", "PFX_DISTILL_SIGN", "PFX_VERDICT", "PFX_VERDICT_MIN", "PFX_ROUTE", "MC_DUMP_ADV",
                  "PFX_DISTILL_START", "PFX_DISTILL_NOTE", "PFX_DISTILL_CLEAN", "PFX_ADV_CAP", "PFX_TEACH_POOL", "PFX_TEACH_BRIDGE", "PFX_TEACHER", "PFX_FORK", "PFX_DISTILL_SHUF",
                  "PFX_OPSD_SHUF", "PFX_ONLINE",   # 12-04 removed: unused since 10-29 / 11-22 / 11-25 (closed arms)
-                 "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR")   # 12-06 removed: closed arms (docs/TRIED_AXES_1205.md); MC_TEACHER_PATH back 12-08
+                 "PFX_OPSD_ROWS", "PFX_OPSD_NOCUT", "PFX_RIGHT_CAP", "PFX_BREAK_CUT", "PFX_OPSD_DIR", "PFX_RLSD", "PFX_RLSD_EPS")   # 12-06 removed: closed arms (docs/TRIED_AXES_1205.md); MC_TEACHER_PATH back 12-08
 
 
 def outcome_mode() -> str:
@@ -111,7 +108,7 @@ def outcome_mode() -> str:
     stale = sorted(k for k, v in os.environ.items() if v.strip() and (k in DELETED_KNOBS or k.startswith("PMI2_")))   # set = non-empty
     if stale:
         raise ValueError(f"[MC] 지운 손잡이 {stale} — PMI2·R2 검산 비용·STOP·TAIL0·REP_HARD·DISTILL_ROWS·ALLOC·CONFIRM·BRAKE·KEEP·FIN·OUTCOME·VERDICT·ROUTE"
-                         "·MC_DUMP_ADV·DISTILL_START/NOTE/CLEAN·ADV_CAP·TEACH_POOL/BRIDGE·TEACHER=policy·FORK·DISTILL_SHUF·OPSD_SHUF·ONLINE·OPSD_ROWS·OPSD_NOCUT·RIGHT_CAP·BREAK_CUT·OPSD_DIR(사유: 사전등록 수정 33–97·docs/RESULTS_cd9.md) — 실패로 삭제됨")
+                         "·MC_DUMP_ADV·DISTILL_START/NOTE/CLEAN·ADV_CAP·TEACH_POOL/BRIDGE·TEACHER=policy·FORK·DISTILL_SHUF·OPSD_SHUF·ONLINE·OPSD_ROWS·OPSD_NOCUT·RIGHT_CAP·BREAK_CUT·OPSD_DIR·RLSD(12-16, 닫힌 팔)(사유: 사전등록 수정 33–97·docs/RESULTS_cd9.md) — 실패로 삭제됨")
     return m
 
 
@@ -234,14 +231,10 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
     sd, heads, rb = teacher_heads(tok, data, nt, rows[""], n_tok, pre, gold, trainer, step, tc, kn["note"]) if tc else (ds_rows(rows[""], n_tok, drop, ("wrong",)) if beta > 0 else [], None, {})   # 원판: 학생 틀린 첫 답 행(수정 97)
     lam = teacher_lam(step, kn["dec"])   # 11-16 선형 감쇠 — 0 이면 선생님 전방 계산도 생략
     lam = float(lam > 0) if kn["mix"] else lam   # PFX_MIX: kept rows get weight 1, the row mix (`mix_keep`) carries the decay
-    bl, tried = blind_scores(trainer, tok, data, nt, pre, texts, sd, n_tok, heads, 0 if kn["rlsd"] == "1" else K) if sd and lam > 0 else ({}, set())
+    bl, tried = blind_scores(trainer, tok, data, nt, pre, texts, sd, n_tok, heads, K) if sd and lam > 0 else ({}, set())
     if K and lam <= 0:
         print(f"[MC][OPSD] step={step} lam=0 (teacher off)", flush=True)
-    elif kn["rlsd"] == "1":                      # a223 PFX_RLSD=1: teacher = per-token weight of the outcome adv (`pfx_rlsd`), no KL
-        tel.update(pfx_rlsd(data, bl, len(tried - bl.keys()), n_tok, RLSD_LAM0 * lam))
     elif K:                                      # 수정 93 OPSD: 표집 말 크레딧 대신 상위 K 분포 맞춤(손실은 액터 워커, `mc.ref_worker.opsd_loss`)
-        if kn["rlsd"] == "kl":                   # 12-07 PFX_RLSD=kl: the same top-K forward also feeds the per-token adv weight (`topk_sampled_lp`)
-            tel.update(pfx_rlsd(data, topk_sampled_lp(data, bl, n_tok), len(tried - bl.keys()), n_tok, RLSD_LAM0 * lam))
         tel.update(pfx_opsd(data, bl, len(tried - bl.keys()), n_tok, K, lam))
         if kn["gate"]:                           # 12-08 PFX_OPSD_GATE=outcome: KL only where the group outcome asks for the teacher (`opsd_gate`)
             tel.update(opsd_gate(data, r, [ix for ix in _groups(nt).values() if ix[0] not in drop], topk_sampled_lp(data, bl, n_tok), n_tok))
@@ -399,7 +392,7 @@ def pfx_opsd(data, bl: dict, n_oom: int, n_tok, K: int, lam: float = 1.0) -> dic
 
 
 def topk_sampled_lp(data, bl: dict, n_tok) -> dict:
-    """PFX_RLSD=kl: top-K rows (j0, j1, (ids, lp)) → `pfx_rlsd` rows (j0, j1, lp list) of the sampled tokens; a token outside the top K gets the smallest of the K log p's (an upper bound on its true log p)."""
+    """top-K rows (j0, j1, (ids, lp)) → rows (j0, j1, lp list) of the sampled tokens; a token outside the top K gets the smallest of the K log p's (an upper bound on its true log p)."""
     hit = lambda i, ti: ti.long() == data.batch["responses"][i, n_tok[i] - len(ti):n_tok[i]].cpu().long()[:, None]   # noqa: E731
     return {i: (j0, j1, tl.float().gather(1, h.int().argmax(1, keepdim=True))[:, 0].where(h.any(1), tl.float().min(1).values).tolist()) for i, (j0, j1, (ti, tl)) in bl.items() for h in [hit(i, ti)]}
 
@@ -419,21 +412,6 @@ def opsd_gate(data, r: list, gix: list, slp: dict, n_tok) -> dict:
         tl[i, j0:j1] = torch.as_tensor(lp[j0 - n_tok[i] + len(lp):j1 - n_tok[i] + len(lp)], dtype=torch.float32)
     data.batch["gate_sign"], data.batch["gate_lp"] = sg.to(m.device), tl.to(m.device)
     return {"gate_n": tuple(n)}
-
-
-RLSD_LAM0 = 0.5   #: a223 — published RLSD rlsd_lambda_init: m = .5 × λ (λ = 1 without PFX_OPSD_DECAY → m constant)
-
-
-def pfx_rlsd(data, bl: dict, n_oom: int, n_tok, m0: float) -> dict:
-    r"""PFX_RLSD=1 (a223, ported 12-06): instead of the top-K KL, ship the blind teacher's log p of each sampled token (`rlsd_lp` [B, T]) and the weight m (`rlsd_mask` [B, T], m0 inside the window [k, n), 0 outside); the actor rescales the outcome adv per token (`mc.ref_worker.rlsd_adv`)."""
-    import torch  # noqa: PLC0415
-    ref = data.batch["responses"]
-    tl, m = torch.zeros(ref.shape), torch.zeros(ref.shape)
-    for i, (j0, j1, lp) in bl.items():
-        s = n_tok[i] - len(lp)   # tree start (response token): blind 0
-        tl[i, j0:j1], m[i, j0:j1] = torch.as_tensor(lp[j0 - s:j1 - s], dtype=torch.float32), m0
-    data.batch["rlsd_lp"], data.batch["rlsd_mask"] = tl.to(ref.device), m.to(ref.device)
-    return {"ds_rows": float(len(bl)), "ds_oom": float(n_oom), "rlsd_lam": m0, "rlsd_tokens": float((m > 0).sum())}
 
 
 def same_ans(a: str, b: str) -> bool:

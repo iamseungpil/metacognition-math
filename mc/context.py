@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from mc.grade import answers_equivalent, boxed_answer
+from mc.grade import answer_part, answers_equivalent, boxed_answer
 
 # ── 1턴 프롬프트(`math_opt` 변형의 **바이트 동일** 사본) ──────────────────────
 # ★`src/metacot/math_meta_prompt.py` 의 SOLVE_MATH_OPT 를 글자 그대로 옮긴 것이다.
@@ -138,4 +138,4 @@ def turn1_prompt(tok, problem: str, variant: str | None = None) -> str:
 
 def turn1_answer(text: str) -> str:
     """1턴 최종 답 X(없으면 "")."""
-    return boxed_answer(text) or ""
+    return boxed_answer(answer_part(text)) or ""

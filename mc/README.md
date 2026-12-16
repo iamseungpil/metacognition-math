@@ -22,9 +22,10 @@
    - `PFX_DISTILL=β`(수정 51, `pfx_distill`) — 틀린 첫 답 행의 이어쓰기 말 [16, 마지막 박스·반복 시작)에 가산 크레딧
      말당 β·clip(log π_ref(y|문제 + `context.FACT_TMPL`(X)) − log π_old(y|문제 + 앞부분), ±2)(수정 52) — 자기 풀이를 못 본
      얼린 자기 자신으로부터의 문맥 증류(정박 해소). 계보 `_ds<β>`, 계기 ds_rows·ds_neg_frac·ds_d_mean·ds_share.
-   - `PFX_RLSD=1`(a223, 기본 꺼짐; `PFX_TEACHER_CTX`·`PFX_OPSD_K>0` 필요) — RLBT 의 RLSD 판: 상위 K KL 대신 드라이버가 같은 눈 가린 선생님의 표집 말 log p(`rlsd_lp`)와
-     창 λ(`rlsd_mask`, λ = .5 × 선형 감쇠 `PFX_OPSD_DECAY`)를 싣고, 액터가 마이크로배치마다 현재 log p 로 Â = A·((1−λ)+λ·clip(exp(sign(A)·(lp_T − sg lp)), .8, 1.2))
-     (`ref_worker.rlsd_adv`, 공개 core_algos 식). 계보 `_rlsd`, 줄 `[MC][RLSD]`(잘린 가중 평균·최소·최대·잘린 몫).
+   - 12-16 삭제: `PFX_RLSD`·`PFX_RLSD_EPS`(a223 RLBT 의 RLSD 판; 표의 네 행이 12-12 에 닫힘) — 지운 손잡이는 즉사. 대조군 RLSD 는 공개 코드(`a176_pub_train.sh`)로만 돈다.
+   - 12-16 생각 모드 채점(`MC_THINK=1` 일 때만; 꺼짐은 옛 판과 같다): **생각 블록 안 = 첫 시도와 되짚기, `</think>` 뒤 = 최종 답.**
+     첫 답 박스·자르는 자리 = 생각 안 박스(`grade.first_spans`), 최종 답 = `</think>` 뒤 박스(`grade.answer_part`), 생각을 닫지 못한 답안 = 0.
+     생각 안에 박스가 없는 행은 앞부분이 없다(RLBT 행에서 빠진다). 사전 확인: `scripts/exp/an_think_format.py`.
    - 11-19 삭제: `PFX_TEACHER=policy`(수정 74) · `PFX_FORK`(전부) · `PFX_DISTILL` 단독 가산 증류(`pfx_distill`, 수정 51)·`PFX_DISTILL_SHUF` — 지운 손잡이(PFX_DISTILL>0 은 이제 PFX_OPSD_K 와만).
    - 삭제(실패): R2 `PFX_CHECK_*`(27d) · `PFX_FORK=anchor`(28g) · `PFX_TRUNC=zero`(28f)·`loop`(42) · `PFX_STOP`(34, H4c)·`PFX_TAIL0`(37) — 지운 손잡이는 즉사.
    - `PFX_ONLINE=1`(a222, 기본 꺼짐) — 매 스텝 **현재 정책**이 표집된 행의 첫 시도를 새로 쓴다(`trainer.online_first_attempts`: 평문 프롬프트·온도 1·상한

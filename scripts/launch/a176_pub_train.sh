@@ -22,13 +22,14 @@
 # SMOKE=1: 2 steps of 4 prompts (SMOKE_TB), no save (SMOKE_SAVE=1 saves at step 2 to test the eval loader). Console log only; no wandb/git/HF.
 set -euo pipefail
 ARM=${ARM:?ARM}; SEED=${SEED:?SEED}; STEPS=${STEPS:-100}; SMOKE=${SMOKE:-0}; SMOKE_SAVE=${SMOKE_SAVE:-0}
-ROOT=/hdd_data/seungpil; D=$ROOT/scratch; A=$D/analysis/u_checks_0925
-SD=$ROOT/ext/self-distillation-analysis; E=$ROOT/envs/sdanalysis
+ROOT=${RLBT_ROOT:-/hdd_data/seungpil}; D=${RLBT_WORK:-$ROOT/scratch}; A=${RLBT_RUNCOPY:-$D/analysis/u_checks_0925}   # configs/paths.yaml: `source scripts/exp/paths.sh` sets RLBT_*; unset = the original server
+SD=${RLBT_EXT_VERL:-$ROOT/ext/self-distillation-analysis}; E=${RLBT_ENV_PUB:-$ROOT/envs/sdanalysis}
+[ "${PUB_THINK:-false}" != true ] || export MC_THINK=1   # 12-16: thinking runs grade only the text after </think> (a130_reward.py -> mc.grade; unset = as before)
 MODEL=${MODEL_PATH:-$D/models/Qwen3-4B-Instruct-2507}; DATA=${PUB_DATA:-$D/data/pub_train_hedgeprobs.parquet}
 KEEP="${KEEP_STEPS:-10 20 40 60 100}"   # [a141] KEEP_STEPS="20 40 60 100" for 8B (fp32 step = 33 GB); default = a130
 LINEAGE="${LPFX:-}${ARM}_s${SEED}"; SAVE_FREQ=10; TB=32; MB=16
 if [ "$SMOKE" = 1 ]; then STEPS=${SMOKE_STEPS:-2}; TB=${SMOKE_TB:-4}; MB=$((TB / 2)); LINEAGE="${LINEAGE}_smoke"; SAVE_FREQ=-1; [ "$SMOKE_SAVE" = 1 ] && SAVE_FREQ=2; fi
-CKPT=$D/checkpoints/pub/$LINEAGE; LOG=$D/logs/pub_$LINEAGE.log
+CKPT=${RLBT_CKPT_PUB:-$D/checkpoints/pub}/$LINEAGE; LOG=$D/logs/pub_$LINEAGE.log
 [ -s "$DATA" ] || { echo "[a130] FATAL: $DATA missing - run a130_build_data.py" >&2; exit 1; }
 if [ "${PRINT_CMD:-0}" != 1 ]; then mkdir -p "$CKPT" "$D/logs"; [ "$SMOKE" = 1 ] && rm -f "$LOG"; echo "[a130] lineage dir: $CKPT"; fi   # [A130] PRINT_CMD=1 = dry run, no side effects
 
@@ -67,7 +68,7 @@ export RAY_TMPDIR=$ROOT/tmp/ray_pub/$(printf '%s' "$LINEAGE" | md5sum | cut -c1-
 if [ "${PRINT_CMD:-0}" != 1 ]; then mkdir -p "$TMPDIR" "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR" "$VLLM_CACHE_ROOT" "$RAY_TMPDIR"; fi   # [A130]
 unset RAY_ADDRESS VLLM_ATTENTION_BACKEND || true
 export VLLM_USE_V1=1 PYTHONUNBUFFERED=1 RAY_enable_worker_prestart=0 RAY_prestart_worker_first_driver=0
-export WORKSPACE_DIR=$SD TASK=data/math CKPT_DIR=$D/checkpoints/pub EXPERIMENT=$LINEAGE WANDB_PROJECT=none   # user.yaml reads these
+export WORKSPACE_DIR=$SD TASK=data/math CKPT_DIR=${RLBT_CKPT_PUB:-$D/checkpoints/pub} EXPERIMENT=$LINEAGE WANDB_PROJECT=none   # user.yaml reads these
 if [ "$ARM" = opsd ]; then [ -n "${OPSD_REFS:-}" ] || { echo "[a268] FATAL: ARM=opsd needs OPSD_REFS=<reference json> (built by a268_opsd_data.py; no default)" >&2; exit 1; }
   [ -s "$OPSD_REFS" ] || { echo "[a268] FATAL: OPSD_REFS=$OPSD_REFS missing or empty - run a268_opsd_data.py" >&2; exit 1; }; export OPSD_REF_JSON=$OPSD_REFS; else unset OPSD_REF_JSON || true; fi   # [a268]
 export A130_DUMP_TEACHER=$D/logs/pub_$LINEAGE.teacher.jsonl; if [ "${PRINT_CMD:-0}" != 1 ]; then rm -f "$A130_DUMP_TEACHER"; fi   # step-1 decoded teacher prompts (debug)

@@ -118,3 +118,23 @@ def test_grade_answer_without_options_is_unchanged():
     assert G.grade_answer("29", "29", None) is True
     assert G.choice_value("\\text{B}", None) == "\\text{B}"
     assert G.choice_value("7", G.parse_options(_PLAIN)) == "7"         # 글자 아닌 답은 그대로
+
+
+def test_think_mode_first_attempt_inside_think_final_after(monkeypatch):
+    r"""MC_THINK=1: 첫 시도 = 생각 블록 안 박스 · 최종 답 = </think> 뒤 박스. 꺼짐이면 예전과 같다(글 전체)."""
+    from mc import context, pool, probe
+    a = "<think>\ntry \\boxed{5} hmm, redo \\boxed{7}\n</think>\n\nAnswer \\boxed{7}"   # 생각 안 박스 + 답
+    b = "<think>\nno box here\n</think>\n\nAnswer \\boxed{7}"                            # 답에만 박스
+    c = "<think>\ntry \\boxed{7} and then it was cut"                                   # 생각 안에서 잘림
+    d = "<think>\nnothing\n</think>\n\nno box"                                          # 박스 없음
+    off = [(G.grade_math(t, "7"), len(G.first_spans(t)), pool.first_box_cut(t), context.turn1_answer(t)) for t in (a, b, c, d)]
+    assert off == [(1.0, 3, a.index("}") + 1, "7"), (1.0, 1, b.index("}") + 1, "7"), (1.0, 1, c.index("}") + 1, "7"), (0.0, 0, None, "")]
+    monkeypatch.setenv("MC_THINK", "1")
+    assert [G.grade_math(t, "7") for t in (a, b, c, d)] == [1.0, 1.0, 0.0, 0.0]            # 닫히지 않은 생각 = 답 없음
+    assert [len(G.first_spans(t)) for t in (a, b, c, d)] == [2, 0, 1, 0]                   # 답 구역 박스는 첫 시도가 아니다
+    assert pool.first_box_cut(a) == a.index("}") + 1 and pool.first_box_cut(b) is None     # 생각 안 박스 없는 행 = 앞부분 없음
+    assert [context.turn1_answer(t) for t in (a, b, c, d)] == ["7", "7", "", ""]
+    assert G.first_boxed(b) is None and G.first_boxed(a) == "5" and G.answer_part("plain \\boxed{7}") == "plain \\boxed{7}"
+    pre = a[:pool.first_box_cut(a)]
+    s = probe.score(pre, a[len(pre):], "7"), probe.score(pre, " still thinking \\boxed{7}", "7")
+    assert s[0]["final_correct"] and s[0]["revised"] and not s[1]["final_correct"]         # 잘린 이어쓰기는 생각 안 박스로 채점하지 않는다

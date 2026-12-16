@@ -4,7 +4,7 @@ usage: python scripts/exp/eqstep.py            (prints 4-sample and 16-sample ta
 Step 0 = the untrained model (16 samples, .4533). Reads eval/<prefix><NAME>_step<s>_<set>/summary.json (field acc).
 Second table per sample count: mean answer length in tokens (field tok_per_row) - report it with every accuracy (12-13: RLBT answers are longer)."""
 import collections, glob, json, os, re
-ROOT = "/hdd_data/seungpil/scratch/eval"
+ROOT = __import__("os").environ.get("RLBT_EVAL") or "/hdd_data/seungpil/scratch/eval"
 ARMS = {"RLBT": "W_rlbt_s3", "RLRT": "pub_W200_rlrt_s3", "RLSD": "pub_W200_rlsd_paper_s3", "GRPO": "pub_W200_grpo_s3"}
 def table(pre, key="acc"):
     t = collections.defaultdict(dict)

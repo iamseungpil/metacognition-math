@@ -34,7 +34,7 @@ def _td(d, **flags):
     am, b = d["attention_mask"], len(d["attention_mask"])
     td = left_right_2_no_padding(TensorDict({"input_ids": torch.randint(1, V, (b, P + T)), "attention_mask": am, "response_mask": am[:, P:].clone(), "position_ids": (am.cumsum(1) - 1).clamp(min=0),
                                              "prompts": torch.zeros(b, P, dtype=torch.long), "responses": torch.zeros(b, T, dtype=torch.long), "temperature": torch.ones(b),
-                                             **{k: v for k, v in d.items() if k.startswith(("opsd", "rlsd", "adv"))}}, batch_size=[b]))
+                                             **{k: v for k, v in d.items() if k.startswith(("opsd", "adv"))}}, batch_size=[b]))
     tu.assign_non_tensor(td, distillation_use_topk=True, use_remove_padding=False, max_response_len=T, **flags)
     return td, NS(loss_agg_mode="token-mean", global_batch_info={"dp_size": 1, "batch_num_tokens": int(am[:, P:].sum()), "global_batch_size": None, "loss_scale_factor": None})
 
@@ -106,41 +106,6 @@ def test_patch_opsd_installs_loss_and_topk_flag(monkeypatch):
     assert seen == [True, False, False]                                                                  # 학습 마이크로배치 + opsd_* 일 때만
 
 
-def test_rlsd_adv_values_clip_sign_eps_and_zero_weight(monkeypatch):
-    """a223 `rlsd_adv`: Â = A·((1−m) + m·clip(exp(sign(A)·(lp_T − lp_S)), 1−ε, 1+ε)) · ε = PFX_RLSD_EPS (default .2) · m = 0 → GRPO adv · no overflow."""
-    a, lt = torch.tensor([[1.0, 1.0, -1.0, -1.0, 2.0, 0.0]]), torch.tensor([[-1.0, -1.0, -1.0, -1.0, -1.0, -1.0]])
-    ls, m = torch.tensor([[-1.1, -9.0, -1.1, -1e30, -1.0, -5.0]]), torch.full((1, 6), 0.5)
-    for eps in (None, "0.5"):
-        monkeypatch.setenv("PFX_RLSD_EPS", eps) if eps else monkeypatch.delenv("PFX_RLSD_EPS", raising=False)
-        e = float(eps or 0.2)
-        w = torch.tensor([[math.exp(0.1), 1 + e, math.exp(-0.1), 1 - e, 1.0, 1.0]])                            # sign(A) flips the ratio · clip at 1±ε · A=0 → 1
-        out, st = R.rlsd_adv(a, ls, lt, m)
-        assert torch.allclose(out, a * (0.5 + 0.5 * w)) and st["rlsd/high"].aggregate() == 1 and st["rlsd/low"].aggregate() == 1
-        assert float(st["rlsd/wc_max"].aggregate()) == pytest.approx(1 + e) and float(st["rlsd/wc_min"].aggregate()) == pytest.approx(1 - e) and torch.isfinite(out).all()
-    assert torch.equal(R.rlsd_adv(a, ls, lt, torch.zeros(1, 6))[0], a)
-
-
-def test_rlsd_reweights_adv_with_current_student_logp_per_micro_batch(monkeypatch):
-    """opsd_loss with `rlsd_mask`: ppo_loss gets the reweighted adv from the current (detached) student log p · batch adv unchanged · `rlsd_line` · no mask → ppo_loss as is."""
-    import verl.workers.utils.losses as L
-    from verl.workers.utils.padding import no_padding_2_padding
-
-    from mc.trainer import rlsd_line
-    seen = []
-    monkeypatch.setattr(L, "ppo_loss", lambda c, mo, d, dp: (seen.append(d["advantages"].clone()), (torch.tensor(0.0), {}))[1])
-    _, d = _toy()
-    a0, m = torch.tensor([[1.0] * T, [-2.0] * T]), d["opsd_mask"] * 0.5
-    td, cfg = _td({"attention_mask": d["attention_mask"], "advantages": a0, "rlsd_mask": m, "rlsd_lp": torch.full((2, T), -1.0)})
-    lpf = -torch.linspace(0.0, 2.0, int(d["attention_mask"].sum())).requires_grad_()
-    _, mt = R.opsd_loss(cfg, {"log_probs": lpf}, td)
-    wc = torch.exp(torch.sign(a0) * (-1.0 - no_padding_2_padding(lpf, td).detach())).clamp(0.8, 1.2)
-    assert torch.allclose(seen[0], a0 * (1 - m + m * wc)) and not seen[0].requires_grad and torch.equal(td["advantages"], a0) and torch.equal(seen[0][m == 0], a0[m == 0])
-    n = int((m > 0).sum())
-    assert f"lam=0.5000 tokens={n} wclip_mean={float(wc[m > 0].mean()):.4f}" in rlsd_line(1, {"actor/" + k: v for k, v in mt.items()})
-    R.opsd_loss(cfg, {"log_probs": lpf}, td.exclude("rlsd_mask"))
-    assert torch.equal(seen[1], a0)
-
-
 def test_forward_kl_keeps_mass_outside_top_k():
     """forward KL at student = teacher: p̂_T is renormalised over the top K, so the mass outside it remains."""
     tl = torch.randn(1, 50).log_softmax(-1)[:, :K]                       # 학생 = 선생님(같은 전체 분포) → 0
@@ -205,8 +170,8 @@ def test_opsd_gate_outcome_driver_actor_validation_lineage(monkeypatch, tmp_path
     assert 0 < int(keep.sum()) < int((m0 > 0).sum()) and mt["opsd/tok"].aggregate() == keep.sum() and mt["opsd/kl_sum"].aggregate() == keep.sum()
     assert "[MC][GATE] step=1 groups all_correct=1 all_wrong=2 mixed=3 kl_tokens_kept=4/5" in opsd_line(1, (2, 5, "blind", 2, 0, 1, 2, 3), {"actor/opsd/tok": 4.0, "actor/opsd/kl_sum": 1.0})
     ok = {"PFX_DISTILL": "0.5", "PFX_OPSD_K": "4", "PFX_TEACHER_CTX": "blind", "PFX_OPSD_GATE": "outcome"}
-    for env in ({"PFX_OPSD_GATE": "x"}, {"PFX_TEACHER_CTX": ""}, {"PFX_RLSD": "kl"}, {"PFX_MIX": "1", "PFX_OPSD_DECAY": "20"}, {}):
-        for k in ("PFX_RLSD", "PFX_MIX", "PFX_OPSD_DECAY"):
+    for env in ({"PFX_OPSD_GATE": "x"}, {"PFX_TEACHER_CTX": ""}, {"PFX_MIX": "1", "PFX_OPSD_DECAY": "20"}, {}):
+        for k in ("PFX_MIX", "PFX_OPSD_DECAY"):
             monkeypatch.delenv(k, raising=False)
         [monkeypatch.setenv(k, v) for k, v in {**ok, **env}.items()]
         with pytest.raises(ValueError, match="PFX_OPSD_GATE") if env else __import__("contextlib").nullcontext():

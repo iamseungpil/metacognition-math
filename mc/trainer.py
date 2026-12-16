@@ -314,15 +314,6 @@ def opsd_line(step, o, mt: dict) -> str:
     return s + (f"\n[MC][TCTX] step={step} mode={o[2]} rows={o[0]} blind_rows={o[3]} doubt_rows={o[4]} tokens={o[1]} kl_mean={kl:.4f}" if len(o) > 2 else "") + (f"\n[MC][GATE] step={step} groups all_correct={o[5]} all_wrong={o[6]} mixed={o[7]} kl_tokens_kept={tot('actor/opsd/tok'):.0f}/{o[1]}" if len(o) > 5 else "")
 
 
-def rlsd_line(step, mt: dict) -> str:
-    """`[MC][RLSD]` line — actor metrics (`mc.ref_worker.rlsd_adv`, window tokens): clipped weight mean/min/max · shares clipped low/high · m (= .5 × λ)."""
-    import numpy as np  # noqa: PLC0415
-    g = lambda k, f=np.sum: float(f(mt[k].aggregate() if hasattr(mt.get(k), "aggregate") else mt.get(k, float("nan"))))  # noqa: E731
-    n = max(1.0, g("actor/rlsd/tok"))
-    return (f"[MC][RLSD] step={step} lam={g('actor/rlsd/lam', np.max):.4f} tokens={n:.0f} wclip_mean={g('actor/rlsd/wc_sum') / n:.4f} wclip_min={g('actor/rlsd/wc_min', np.min):.4f} "
-            f"wclip_max={g('actor/rlsd/wc_max', np.max):.4f} clip_low={g('actor/rlsd/low') / n:.4f} clip_high={g('actor/rlsd/high') / n:.4f}")
-
-
 def ref_tree_score(trainer, trees, per_token: bool = False, topk: int = 0) -> list:
     """trees = [(접두 ids, [(t, 토큰열, m)])] → 이어 붙인 블록 점수(동결 ref 워커 `mc.ref_worker.MCRefWorker`); per_token 이면 블록마다 토큰별 목록, topk > 0 이면 상위 K 분포(수정 93). (수정 74 `PFX_TEACHER=policy` 는 11-19 삭제 — 지운 손잡이)"""
     return trainer.ref_policy_wg.mc_tree_score(trees, per_token, topk)[0]
@@ -353,9 +344,9 @@ def build_trainer_cls():
             out = super()._update_actor(batch)
             # ★보고 정보는 trainer 속성으로 받는다: 훅은 `mc.trainer` 를 따로 import 해(진입점은 __main__) 모듈 전역 CTX 가 갈려 이 줄이 한 번도 안 찍혔다(10-21 발견).
             o, self.mc_opsd = getattr(self, "mc_opsd", None), None
-            if (rl := "actor/rlsd/tok" in (mt := out.meta_info["metrics"])) or o:   # a223: PFX_RLSD=1 reports from the actor metrics (`rlsd_line`); =kl prints both
+            if o:
                 try:
-                    print("\n".join([opsd_line(self.global_steps, o, mt)] * bool(o) + [rlsd_line(self.global_steps, mt)] * rl), flush=True)
+                    print(opsd_line(self.global_steps, o, out.meta_info["metrics"]), flush=True)
                 except Exception as e:                       # 보고 실패가 학습을 죽이지 않는다
                     print(f"[MC][OPSD] 보고 실패: {type(e).__name__}: {e}", flush=True)
             return out

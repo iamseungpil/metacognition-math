@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mc import context as ctx
 from mc.credit import near_miss_decoy
 from mc.eval import load_jsonl
-from mc.grade import answers_equivalent, boxed_spans, selftest
+from mc.grade import answers_equivalent, first_spans, selftest
 from mc.rollout import merged_model
 
 ANSWER_HEAD = "\n\nFinal answer: \\boxed{"
@@ -150,7 +150,7 @@ def box_requests(tok, recs: list[dict], heads=V5_HEADS, cap: int = BOX_CAP,
         fins.setdefault(str(r["uid"]), []).append(str(r.get("final_answer") or ""))
     trees, meta, items = [], {}, []
     for r in recs:
-        sp = boxed_spans(r["text"])[:cap]
+        sp = first_spans(r["text"])[:cap]
         if not sp:
             continue
         enc = tok(r["text"], add_special_tokens=False, return_offsets_mapping=True)

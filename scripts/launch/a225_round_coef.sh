@@ -8,9 +8,9 @@
 # usage: VNAME=TroundR2L30k100W20 VTAG=rd2k100dc30w20 TCTX=blind SEED=3 RL_PFX=20480 DEC=30 VX="..." bash a224_round.sh   ·   SMOKE=1 -> 2 steps, no save
 set -euo pipefail
 case " ${VX:-} " in *" LR="*|*" ROLLOUT_N="*|*" PFX_BREAK_W="*|*" PFX_REP="*|*" PFX_OPSD_DECAY="*|*" PFX_OPSD_COEF="*) echo "[a225] VX 에 LR/ROLLOUT_N/PFX_BREAK_W/PFX_REP/PFX_OPSD_DECAY/PFX_OPSD_COEF 금지 — LRV/ROLLN/BW/REPC/DEC 로" >&2; exit 2 ;; esac
-cd /home/ubuntu/seungpil/metacognition-math
-export PROMPT_VARIANT=${PROMPT_VARIANT:-plain} HF_HOME=/hdd_data/seungpil/scratch/hf_home VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
-D=/hdd_data/seungpil/scratch; KP=$D/checkpoints/keep_hedge; mkdir -p "$KP"
+cd "${RLBT_REPO:-/home/ubuntu/seungpil/metacognition-math}"
+export PROMPT_VARIANT=${PROMPT_VARIANT:-plain} HF_HOME=${RLBT_HF_HOME:-/hdd_data/seungpil/scratch/hf_home} VLLM_USE_DEEP_GEMM=0 VLLM_MOE_USE_DEEP_GEMM=0
+D=${RLBT_WORK:-/hdd_data/seungpil/scratch}; KP=${RLBT_CKPT_RLBT:-$D/checkpoints/keep_hedge}; mkdir -p "$KP"
 SD=${SEED:-3}; RL=${RL_PFX:-7168}; MP=${MP_OVR:-17408}; TB=${TB_OVERRIDE:-32}; SMK=$([ "${SMOKE:-}" = 1 ] && echo _smk || true)
 TR=${TR_DATA:-$D/data/mc_pfx_round2_s3.parquet}
 export MODEL_PATH=${R2_MODEL:-$D/models/merged_TdecayL30k100W20_s3_step20_step20}
@@ -29,7 +29,7 @@ lineage() {   # $1=TAG $2=STEPS → 계보 이름
 train() {     # $1=TAG $2=STEPS $3=계보 폴더(CK)
   if [ -e $3/TRAIN_DONE ] && grep -q "steps=$2 " $3/TRAIN_DONE; then echo "[a225] $3 이미 steps=$2 완료"; return 0; fi
   env $U $BASEX ${BN:+"PFX_BLIND_NOTE=$BN"} VLLM_UTIL=0.4 PFX_TRUNC=${TRUNC:-zero} PFX_BREAK_W=${BW:-2} PFX_REP=${REPC:-0.25} ROLLOUT_N=${ROLLN:-8} LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=${WKEY:-sample_weight} LR=${LRV:-1e-6} \
-    CLIP_HIGH=0.28 MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=/hdd_data/seungpil/envs/verl09 \
+    CLIP_HIGH=0.28 MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=${RLBT_ENV_VERL:-/hdd_data/seungpil/envs/verl09} \
     EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-$([ -n "$SMK" ] && echo 0 || echo 10)} TAG=$1 DATA_TRAIN=$TR bash mc/run.sh SPONT_PFX $SD $2
 }
 cleaner() {   # $1=CK : 최신 하나만 남김

@@ -17,10 +17,10 @@ from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from mc.grade import boxed_spans, grade_math  # noqa: E402
 
-EV = "/hdd_data/seungpil/scratch/eval"
+EV = __import__("os").environ.get("RLBT_EVAL") or "/hdd_data/seungpil/scratch/eval"
 SETS = ["aime24", "aime25", "aime26", "hmmt25", "hmmt26"]
 BUDGETS = [4096, 8192, 12288, 16384, 20480, 26624, 38912]
-TOKF = "/hdd_data/seungpil/scratch/models/Qwen3-4B-Instruct-2507/tokenizer.json"
+TOKF = (__import__("os").environ.get("RLBT_MODELS") or "/hdd_data/seungpil/scratch/models") + "/Qwen3-4B-Instruct-2507/tokenizer.json"
 TOK = None
 
 
