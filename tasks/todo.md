@@ -3,7 +3,8 @@
 Current state and how to continue on another GPU service: top of `docs/INTENT.md`. Results: `docs/LEARNING.md`. Ledger: `docs/RESULTS_cd9.md`.
 The GPUs of this machine are vacated on 12-15 18:00 KST. Everything below is what remains.
 
-## 1. 먼저 (다른 GPU 에서)
+## 1. 먼저
+- [~] RLBT 2단계(`rl_W2s_rlbt20grpo_s3_L180`, 12-16 제출): v1 스텝 20 모델 → 풀이 전체 GRPO. 통과선: 2단계 스텝 20 · 40 이 시작 모델(.524)보다 1.5점 넘게 낮지 않음. 스텝 1 확인: 보상 ≥ .5, 엔트로피 < 1.
 - [ ] RLBT v2(`rl_Wmix_rlbt_s3_L200`)를 스텝 60 까지 + 스텝 40 · 60 평가(문제당 4개). 통과선: 스텝 40 · 60 이 자기 스텝 20(.534)보다 1.5점 넘게 낮지 않음. 스텝당 약 1.5시간.
 - [ ] GRPO(180 → 200) · RLRT(160 → 200) 학습 마치기.
 - [ ] 판정 평가(문제당 16개): 스텝 60 의 RLBT v1 · GRPO 나머지, 스텝 100 · 200 의 네 방법.
