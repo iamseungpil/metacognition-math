@@ -1,3 +1,35 @@
+diff --git a/tests/test_row_chunks_on_cpu.py b/tests/test_row_chunks_on_cpu.py
+new file mode 100644
+index 0000000..13f5ecb
+--- /dev/null
++++ b/tests/test_row_chunks_on_cpu.py
+@@ -0,0 +1,26 @@
++"""The block-wise log-probabilities must equal the one-call formulas, values and gradients, in the training dtypes."""
++import pytest
++import torch
++import torch.nn.functional as F
++
++from verl.utils.torch_functional import logprobs_from_logits
++from verl.utils.torch_functional import map_row_chunks
++from verl.workers.actor.dp_actor import _topk_logps
++
++
++@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
++def test_logprobs_and_topk(dtype):
++    torch.manual_seed(0)
++    base, y, w = torch.randn(2500, 97, dtype=dtype) * 4, torch.randint(0, 97, (2500,)), torch.randn(2500)
++    a, b = base.clone().requires_grad_(), base.clone().requires_grad_()
++    with torch.autocast("cpu", dtype=torch.bfloat16):
++        new = logprobs_from_logits(a, y)
++        old = F.log_softmax(b.float(), dim=-1).gather(-1, y[:, None])[:, 0]
++        new_top, new_idx = map_row_chunks(lambda x: _topk_logps(x, k=5), a)
++        v, old_idx = torch.topk(b, 5, dim=-1)
++        old_top = v - torch.logsumexp(b, dim=-1, keepdim=True)
++        new_at, _ = map_row_chunks(lambda x, i: _topk_logps(x, indices=i), a, old_idx)
++    assert torch.equal(new, old) and torch.equal(new_top, old_top) and torch.equal(new_idx, old_idx) and torch.equal(new_at, old_top)
++    ((new * w).sum() + (new_top.float() * w[:, None]).sum()).backward()
++    ((old * w).sum() + (old_top.float() * w[:, None]).sum()).backward()
++    assert torch.allclose(a.grad, b.grad, atol=0 if dtype == torch.float32 else 1e-2, rtol=1e-5 if dtype == torch.float32 else 2e-2)
 diff --git a/verl/trainer/config/rlsd_paper.yaml b/verl/trainer/config/rlsd_paper.yaml
 new file mode 100644
 index 0000000..e91fbb5
@@ -327,10 +359,41 @@ index 2bd57d9..7f264ac 100644
  
          if self.should_load_extra:
 diff --git a/verl/utils/torch_functional.py b/verl/utils/torch_functional.py
-index 8f87083..9df898d 100644
+index 8f87083..1b52896 100644
 --- a/verl/utils/torch_functional.py
 +++ b/verl/utils/torch_functional.py
-@@ -624,7 +624,7 @@ def log_probs_from_logits_response_rmpad(input_ids, attention_mask, logits_rmpad
+@@ -95,11 +95,30 @@ def logprobs_from_logits(logits, labels, inplace_backward=True):
+         output = output.view(*batch_dim)
+     elif NPU_CROSS_ENTROPY_LOSS_AVAILABLE:
+         output = logprobs_from_logits_torch_npu(logits, labels)
++    elif logits.dim() == 2:  # no flash-attn: the same log_softmax + gather, a block of rows at a time
++        output = map_row_chunks(
++            lambda x, y: F.log_softmax(x.float(), dim=-1).gather(-1, y.unsqueeze(-1)).squeeze(-1), logits, labels
++        )
+     else:
+         output = logprobs_from_logits_v2(logits, labels)
+     return output
+ 
+ 
++def map_row_chunks(fn, *tensors, rows=1024):
++    """Apply fn to blocks of rows and concatenate the results.
++
++    Same values and gradients as one call. The large intermediates (float32 copies of rows x vocabulary) exist for one
++    block at a time, because each block is recomputed in the backward pass.
++    """
++    grad = torch.is_grad_enabled() and any(t.requires_grad for t in tensors)
++    parts = []
++    for block in zip(*(t.split(rows) for t in tensors), strict=True):
++        parts.append(torch.utils.checkpoint.checkpoint(fn, *block, use_reentrant=False) if grad else fn(*block))
++    if isinstance(parts[0], tuple):
++        return tuple(torch.cat(p) for p in zip(*parts, strict=True))
++    return torch.cat(parts)
++
++
+ def logprobs_from_logits_flash_attn(
+     logits: torch.Tensor, labels: torch.Tensor, inplace_backward: bool = True
+ ) -> torch.Tensor:
+@@ -624,7 +643,7 @@ def log_probs_from_logits_response_rmpad(input_ids, attention_mask, logits_rmpad
          logits_rmpad: [total_nnz, vocab_size]
          response_length: int
      """
@@ -339,7 +402,7 @@ index 8f87083..9df898d 100644
  
      batch_size, seqlen = input_ids.shape
      input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask=attention_mask)
-@@ -653,7 +653,7 @@ def log_probs_from_logits_all_rmpad(input_ids_rmpad, logits_rmpad, indices, batc
+@@ -653,7 +672,7 @@ def log_probs_from_logits_all_rmpad(input_ids_rmpad, logits_rmpad, indices, batc
          seqlen: int
          response_length: int
      """
@@ -348,6 +411,50 @@ index 8f87083..9df898d 100644
  
      input_ids_rmpad = input_ids_rmpad.transpose(0, 1)  # transpose back to [total_nnz, 1]
      input_ids_rmpad = input_ids_rmpad.squeeze(-1)
+diff --git a/verl/workers/actor/dp_actor.py b/verl/workers/actor/dp_actor.py
+index b0b350f..3c71b9c 100644
+--- a/verl/workers/actor/dp_actor.py
++++ b/verl/workers/actor/dp_actor.py
+@@ -64,6 +64,15 @@ class TrustRegionTeacher(nn.Module):
+         return SimpleNamespace(logits=logits)
+ 
+ 
++def _topk_logps(logits, k=None, indices=None):
++    """Log-probabilities of the top-k tokens (or of the given tokens) and their indices."""
++    if indices is None:
++        values, indices = torch.topk(logits, k, dim=-1)
++    else:
++        values = torch.gather(logits, dim=-1, index=indices)
++    return values - torch.logsumexp(logits, dim=-1, keepdim=True), indices
++
++
+ class DataParallelPPOActor(BasePPOActor):
+     """FSDP DataParallel PPO Actor or Ref worker
+ 
+@@ -368,7 +377,9 @@ class DataParallelPPOActor(BasePPOActor):
+                     if use_topk:
+                         if topk_indices is None:
+                             topk = min(distill_topk, logits_rmpad.shape[-1])
+-                            topk_logits_rmpad, topk_indices_rmpad = torch.topk(logits_rmpad, topk, dim=-1)
++                            topk_logps_rmpad, topk_indices_rmpad = verl_F.map_row_chunks(
++                                lambda x: _topk_logps(x, k=topk), logits_rmpad
++                            )
+                         else:
+                             topk = topk_indices.size(-1)
+                             full_topk_indices = torch.zeros(
+@@ -386,9 +397,9 @@ class DataParallelPPOActor(BasePPOActor):
+                                 topk_indices_rmpad = slice_input_tensor(
+                                     topk_indices_rmpad.unsqueeze(0), dim=1, padding=True
+                                 ).squeeze(0)
+-                            topk_logits_rmpad = torch.gather(logits_rmpad, dim=-1, index=topk_indices_rmpad)
+-                        logsumexp_rmpad = torch.logsumexp(logits_rmpad, dim=-1, keepdim=True)
+-                        topk_logps_rmpad = topk_logits_rmpad - logsumexp_rmpad
++                            topk_logps_rmpad, _ = verl_F.map_row_chunks(
++                                lambda x, i: _topk_logps(x, indices=i), logits_rmpad, topk_indices_rmpad
++                            )
+ 
+                     # Compute sum_pi_squared if requested (for optimal_token_baseline)
+                     if calculate_sum_pi_squared:
 diff --git a/verl/workers/rollout/vllm_rollout/vllm_async_server.py b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
 index 71178f9..b649f7e 100644
 --- a/verl/workers/rollout/vllm_rollout/vllm_async_server.py
