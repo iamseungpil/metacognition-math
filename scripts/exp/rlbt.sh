@@ -40,7 +40,7 @@ train() {     # $1=TAG $2=STEPS $3=extra env $4=lineage dir
     grep -qF "DATA_TRAIN=$TR PFX_WEIGHT_KEY=${WKEY:-sample_weight} " $4/RUN_ENV.txt 2>/dev/null || { echo "[rlbt] FATAL: $4 was trained on other data/weights (RUN_ENV.txt)" >&2; cat $4/RUN_ENV.txt >&2 2>/dev/null; exit 3; }
     echo "[rlbt] $4 already at steps=$2"; return 0
   fi
-  ${PRINT_CMD:+echo "[rlbt] CMD"} env $U $BASEX $3 ${BN:+"PFX_BLIND_NOTE=$BN"} VLLM_UTIL=0.4 PFX_TRUNC=${TRUNC:-zero} PFX_BREAK_W=${BW:-2} PFX_REP=${REPC:-0.25} ROLLOUT_N=${ROLLN:-8} LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=${WKEY:-sample_weight} LR=${LRV:-1e-6} \
+  ${PRINT_CMD:+echo "[rlbt] CMD"} env $U $BASEX $3 ${BN:+"PFX_BLIND_NOTE=$BN"} VLLM_UTIL=${VLLM_UTIL:-0.4} PFX_TRUNC=${TRUNC:-zero} PFX_BREAK_W=${BW:-2} PFX_REP=${REPC:-0.25} ROLLOUT_N=${ROLLN:-8} LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=${WKEY:-sample_weight} LR=${LRV:-1e-6} \
     CLIP_HIGH=${CHI:-0.28} MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP ${CL:+"CKPT_LOAD=$CL"} DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=${RLBT_ENV_VERL:-/hdd_data/seungpil/envs/verl09} \
     EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-$([ -n "$SMK" ] && echo 0 || echo 10)} TAG=$1 DATA_TRAIN=$TR bash mc/run.sh SPONT_PFX $SD $2
 }
@@ -67,7 +67,10 @@ keeper() {    # $1=CK $2.. = steps to keep (model shards hard-linked, optimizer 
 # ── stage A (skipped with FROM) ──
 STA=10; [ -z "$SMK" ] || STA=2
 trap 'kill ${CLA:-} ${KPA:-} ${CLB:-} ${KPB:-} ${WTC:-} 2>/dev/null || true' EXIT
-if [ -z "$FR" ]; then
+LB=$(lineage dapoH${VTAG:?VTAG}d_r${RL}b${TB} 20 "$CB"); CKB=$D/checkpoints/$LB; LA=-
+if [ -z "$SMK" ] && [ -s "$CKB/latest_checkpointed_iteration.txt" ]; then   # stage B already has a checkpoint: stage A is never needed again (12-17: a run moved to a new server has no stage A folder)
+  echo "[rlbt] stage B resumes at step $(cat "$CKB/latest_checkpointed_iteration.txt") - stage A skipped"
+elif [ -z "$FR" ]; then
 LA=$(lineage dapoH${VTAG:?VTAG}_r${RL}b${TB}$SMK $STA "$CA"); CKA=$D/checkpoints/$LA; mkdir -p "$CKA"
 cleaner "$CKA"; CLA=$!; keeper "$CKA" 10; KPA=$!
 echo "[rlbt] stage A lineage $LA"
@@ -78,7 +81,7 @@ wait $KPA 2>/dev/null || true; kill $CLA 2>/dev/null || true
 fi
 
 # ── stage B ──
-LB=$(lineage dapoH${VTAG}d_r${RL}b${TB} 20 "$CB"); CKB=$D/checkpoints/$LB; mkdir -p "$CKB"
+mkdir -p "$CKB"
 if [ -n "$FR" ] && [ ! -e "$CKB/TRAIN_DONE" ] && ! ls -d "$CKB"/global_step_* >/dev/null 2>&1; then   # FROM: kept model (no optimizer, no data.pt) as step FN
   S=$KP/$FR/actor; [ -s "$S/model_world_size_1_rank_0.pt" ] || { echo "[rlbt] no kept model: $S" >&2; exit 3; }
   mkdir -p "$CKB/global_step_$FN" && cp -al "$S" "$CKB/global_step_$FN/" && echo "$FN" > "$CKB/latest_checkpointed_iteration.txt" && echo "[rlbt] $KP/$FR → $LB (hard link, model only)"

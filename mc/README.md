@@ -22,7 +22,7 @@
    - `PFX_DISTILL=β`(수정 51, `pfx_distill`) — 틀린 첫 답 행의 이어쓰기 말 [16, 마지막 박스·반복 시작)에 가산 크레딧
      말당 β·clip(log π_ref(y|문제 + `context.FACT_TMPL`(X)) − log π_old(y|문제 + 앞부분), ±2)(수정 52) — 자기 풀이를 못 본
      얼린 자기 자신으로부터의 문맥 증류(정박 해소). 계보 `_ds<β>`, 계기 ds_rows·ds_neg_frac·ds_d_mean·ds_share.
-   - 12-16 삭제: `PFX_RLSD`·`PFX_RLSD_EPS`(a223 RLBT 의 RLSD 판; 표의 네 행이 12-12 에 닫힘) — 지운 손잡이는 즉사. 대조군 RLSD 는 공개 코드(`a176_pub_train.sh`)로만 돈다.
+   - 12-16 삭제: `PFX_RLSD`·`PFX_RLSD_EPS`(a223 RLBT 의 RLSD 판; 표의 네 행이 12-12 에 닫힘) — 지운 손잡이는 즉사. 대조군 RLSD 는 공개 코드(`scripts/exp/control.sh`)로만 돈다.
    - 12-16 생각 모드 채점(`MC_THINK=1` 일 때만; 꺼짐은 옛 판과 같다): **생각 블록 안 = 첫 시도와 되짚기, `</think>` 뒤 = 최종 답.**
      첫 답 박스·자르는 자리 = 생각 안 박스(`grade.first_spans`), 최종 답 = `</think>` 뒤 박스(`grade.answer_part`), 생각을 닫지 못한 답안 = 0.
      생각 안에 박스가 없는 행은 앞부분이 없다(RLBT 행에서 빠진다). 사전 확인: `scripts/exp/an_think_format.py`.

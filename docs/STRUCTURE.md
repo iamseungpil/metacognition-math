@@ -25,19 +25,20 @@ metacognition-math/
 │   │   ├── experiments.tsv       실험 한 줄 = 학습 한 번 (가설·기준 행·통과선·상태)
 │   │   ├── train.sh · exp.py     표의 행 → 명령 (--print / --dry / --submit)
 │   │   ├── rlbt.sh               RLBT 런처 (v1 · v2)
+│   │   ├── control.sh            대조군(GRPO·RLSD·RLRT·SDPO·OPSD)과 RLBT v3 · control_reward.py = 채점기
+│   │   ├── eval.sh               평가 · eval_generate.py = 답 만들기와 채점
+│   │   ├── place.sh              받은 체크포인트·데이터를 실행 자리에 연결
 │   │   ├── paths.py · paths.sh   paths.yaml 읽기 (파이썬 / 셸)
 │   │   ├── hf_fetch.py           허깅페이스에서 체크포인트·데이터 받기
 │   │   ├── hf_sync.py            허깅페이스로 올리기 (백업)
 │   │   ├── eqstep.py · curve.py · an_*.py   표·곡선·분석 (an_think_format.py = 생각 모드 사전 확인)
 │   │   └── README.md
-│   ├── launch/                   실행 사본 모음 (217개). 현행은 아래 8개뿐, 나머지는 닫힌 실험의 기록
-│   │   ├── a176_pub_train.sh       대조군(GRPO·RLSD·RLRT·SDPO·OPSD)과 v3 2단계 — 공개 RLRT 코드 실행
-│   │   ├── a130_reward.py          그 공개 코드가 부르는 우리 채점기
-│   │   ├── a266_one_set_eval.sh    평가 (세트 하나씩) · a79_gen_multi.py = 그 생성기
-│   │   ├── a267_eval_wait.sh · a267_after.sh · a268_after.sh   평가·다음 실험 대기열
-│   │   └── a225_round_coef.sh      (method cont 행만)
+│   ├── data/                   ★ 학습 데이터 만들기: problem_list → pool → first_attempts → rlbt_rows · control_rows · opsd_refs
+│   ├── slurm/                  ★ 한강 서버 실행: node.sh (노드 하나에 실험 네 개까지), setup.sh (처음 한 번)
 │   ├── local/                    GPU 큐 (gpu_queue.py, env.sh) — 현행은 이 둘
 │   └── patch_math_verify.py      채점 라이브러리 패치 (환경 만들 때 한 번)
+├── paper_rlbt/                 ★ 논문 분석 코드 (논문 절마다 폴더 하나; README.md 에 표·그림별 명령)
+├── env/                          환경 잠금 파일 · 공개 코드 수정분(patches/) · 설치 스크립트
 ├── docs/
 │   ├── INTENT.md · LEARNING.md   계획 · 배운 것
 │   ├── RESULTS_cd9.md            숫자 원장
@@ -58,7 +59,7 @@ metacognition-math/
 | `archive/` | 552 | 닫힌 세대의 런처·문서·결과 | 아니오 |
 | `src/` | 109 | 옛 트레이너(verl_sdc.py 등, 메타 토큰 세대) | 아니오 |
 | `scripts/` 맨 위와 `remote/`, `code/` | 약 150 | 옛 세대의 데이터 만들기·분석·런처 | `patch_math_verify.py` 하나만 |
-| `scripts/launch/` 의 나머지 | 209 | 닫힌 실험의 실행 사본 (a###_ 번호순) | 아니오 (기록) |
+| `archive/launch_closed_1217/` (옛 `scripts/launch/`) | 207 | 닫힌 실험의 실행 사본 (a###_ 번호순) | 아니오 (기록) |
 | `scripts/local/` 의 나머지 | 73 | 옛 팔 런처·감시 스크립트 | 아니오 |
 | `tests/` (tests/mc 제외) | 130 | 옛 트레이너의 테스트 | 아니오 |
 | `configs/` 의 나머지 | 103 | 옛 SFT·RL 설정 | 아니오 |

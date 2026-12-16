@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """exp.py NAME [--print|--dry|--submit] — one row of scripts/exp/experiments.tsv -> one command (see scripts/exp/README.md).
 --print: the queue command · --dry: run it with PRINT_CMD=1 (no GPU, nothing written) · --submit: put it in the GPU queue."""
-import os, shlex, subprocess, sys  # noqa: E401
+import os, re, shlex, subprocess, sys  # noqa: E401
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from paths import OVERRIDDEN, P  # noqa: E402 — configs/paths.yaml (+ paths.local.yaml, RLBT_* env)
 REPO = Path(os.environ.get("EXP_REPO") or HERE.parents[1]).resolve()
-LIVE, U, DD, MODELS = P["repo"], P["runcopy"], P["data"], P["models"]
+LIVE, DD, MODELS = P["repo"], P["data"], P["models"]
 PRE = f". {LIVE}/scripts/exp/paths.sh >/dev/null && " if OVERRIDDEN else ""   # another server: the job reads the same paths; the original server: command unchanged
 COLS = ["name", "hyp", "base", "method", "data", "cap", "steps", "keeps", "seed", "model", "env", "prio", "pass", "status"]
 CTRL = ["PFX_DISTILL=0", "PFX_OPSD_K=0", "PFX_TEACHER_CTX="]   # ctrl_cont = RLBT recipe with the teacher off
@@ -60,6 +60,7 @@ path = lambda v, root: v if v.startswith("/") else f"{root}/{v}"   # noqa: E731
 def command(r: dict) -> str:
     """Queue command of a resolved row (PRINT_CMD=1 is inserted right before `bash` by --dry)."""
     m, env = r["method"], shlex.split("" if r["env"] == "-" else r["env"])
+    env = [re.sub(r"\{(\w+)\}", lambda k: P.get(k.group(1), k.group(0)), t) for t in env]   # {data} etc. = paths.yaml keys; {G} of a blind note stays
     kv = [("JOBNAME", r["name"])] if m in ("rlbt", "ctrl_cont", "cont") else []
     opt = lambda k, c, f=str: [(k, f(r[c]))] if r[c] != "-" else []   # noqa: E731
     if m in ("rlbt", "ctrl_cont", "cont"):
@@ -71,13 +72,13 @@ def command(r: dict) -> str:
         kv += ([] if m == "cont" else opt("KEEPS", "keeps")) + lk + [("VX", " ".join(vx))]
         if m != "cont" and str(REPO) != LIVE:
             kv.append(("RLBT_REPO", str(REPO)))
-        launcher, cwd = (f"{U}/a225_round_coef.sh" if m == "cont" else "scripts/exp/rlbt.sh"), REPO
+        launcher, cwd = ("archive/launch_closed_1217/a225_round_coef.sh" if m == "cont" else "scripts/exp/rlbt.sh"), REPO
     elif m.startswith("pub_") or m == "stage2_grpo":
         arm = "grpo" if m == "stage2_grpo" else m[4:]
         kv += [("STEPS", r["steps"])] + opt("KEEP_STEPS", "keeps") + opt("MODEL_PATH", "model", lambda v: path(v, MODELS))
         kv += opt("PUB_DATA", "data", lambda v: path(v, DD)) + opt("RESP_LEN", "cap")
         kv += [tuple(t.split("=", 1)) for t in env] + [("ARM", arm), ("SEED", r["seed"])]
-        launcher, cwd = "a176_pub_train.sh", U
+        launcher, cwd = "scripts/exp/control.sh", REPO
     else:
         sys.exit(f"[exp] {r['name']}: method {m!r} is not runnable (closed or history row)")
     return f"cd {cwd} && {PRE}" + " ".join(f"{k}={shlex.quote(v)}" for k, v in kv) + f" bash {launcher}"
@@ -106,6 +107,8 @@ def main(argv):
             sys.exit("[exp] a225 (method cont) has no PRINT_CMD mode — no dry run")
         head, _, tail = cmd.rpartition(" bash ")
         sys.exit(subprocess.call(["bash", "-c", f"{head} PRINT_CMD=1 bash {tail}"], env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}))
+    elif mode == "--run":   # run it here, inside a Slurm job (scripts/slurm/node.sh)
+        sys.exit(subprocess.call(["bash", "-c", cmd]))
     elif mode == "--submit":
         if str(REPO) != LIVE:
             sys.exit("[exp] submit only from the live repo")

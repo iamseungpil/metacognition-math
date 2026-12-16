@@ -50,7 +50,7 @@ v3 의 시작 모델: `models/merged_W_rlbt_s3_step20_pubfix` = HF 맨 위 `W_rl
 
 ## 4. 코드 정리 (GPU 없이 가능)
 - [ ] `scripts/exp/an_train_curve.py` 에 v2 · v3 더하기. 평가 · 대기 진입점(a266 · a267 · a268)을 `scripts/exp/` 로.
-- [ ] 공개 코드 런처(`a176_pub_train.sh`)의 저장 간격 10스텝 고정을 손잡이로(느린 실행에서 첫 점이 하루 뒤에야 나옴).
+- [ ] 공개 코드 런처(`scripts/exp/control.sh`)의 저장 간격 10스텝 고정을 손잡이로(느린 실행에서 첫 점이 하루 뒤에야 나옴).
 - [ ] mc/ 의 닫힌 스위치 약 450 ~ 550줄 지우기(정리 전후 같은 명령 · 같은 스텝 1 지표).
   - [x] 12-16: `PFX_RLSD` · `PFX_RLSD_EPS` 지움(115줄). CPU 테스트와 v2 `--dry-run` 출력은 같음. **스텝 1 지표는 GPU 에서 아직 안 봄** — 다음 RLBT 실행의 스텝 1 을 기준 행과 대조.
 - [x] 12-16 경로 한곳 관리: `configs/paths.yaml`(+ `paths.local.yaml`) · `scripts/exp/paths.py` · 내려받기 `scripts/exp/hf_fetch.py` · 문서 `docs/CHECKPOINTS.md` · `docs/STRUCTURE.md`. 원래 서버의 명령은 그대로.

@@ -21,7 +21,6 @@ paths:
   eval: ${work}/eval                            # 평가 결과 f<K>[bb]_<이름>_<세트>/
   logs: ${work}/logs                            #                                  ┘
   analysis: ${work}/analysis
-  runcopy: ${analysis}/u_checks_0925            # 실행 사본(scripts/launch 의 원본이 사는 자리)
   hf_home: ${work}/hf_home
   tmp: ${root}/tmp
   queue: ${root}/queue                          # GPU 큐

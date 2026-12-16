@@ -72,7 +72,7 @@ def test_plain_user_variant_puts_the_instruction_in_the_user_turn(monkeypatch):
     assert ctx.build_math_prompt(" q ") == [{"role": "user", "content": "q\nPlease reason step by step, and put your final answer within \\boxed{}."}] and ctx.head_variant() == "base_boxed"
 
 
-Q17 = "/hdd_data/seungpil/scratch/models/Qwen3-1.7B"
+Q17 = __import__("scripts.exp.paths", fromlist=["P"]).P["models"] + "/Qwen3-1.7B"
 
 
 @pytest.mark.skipif(not __import__("os").path.isdir(Q17), reason="Qwen3-1.7B tokenizer missing")

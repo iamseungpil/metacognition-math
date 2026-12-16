@@ -3,5 +3,5 @@
 _P="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 eval "$(python3 "$_P/paths.py" --sh)" || { echo "[paths] configs/paths.yaml 을 읽지 못했다" >&2; return 1 2>/dev/null || exit 1; }
 export ROOT="$RLBT_ROOT" WORK="$RLBT_WORK" HF_HOME="$RLBT_HF_HOME" TMPDIR="$RLBT_TMP"   # scripts/local·mc 가 읽는 옛 이름
-[ -f "$RLBT_REPO/.env" ] && { set -a; . "$RLBT_REPO/.env"; set +a; }
+for _e in "$RLBT_REPO/.env" "${RLBT_KEEP:-$RLBT_REPO}/../.env"; do [ -f "$_e" ] && { set -a; . "$_e"; set +a; break; }; done   # tokens: in the repo, or (Hangang) one level above the keep folder
 echo "[paths] root=$RLBT_ROOT repo=$RLBT_REPO work=$RLBT_WORK"

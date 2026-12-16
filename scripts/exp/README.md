@@ -8,7 +8,9 @@
 | `train.sh` | Training entry point: `train.sh NAME [--print|--dry|--submit]`; runs `exp.py`. |
 | `exp.py` | Reads a row (with `^` inheritance from its base row), builds the command, prints it or submits it to the GPU queue. |
 | `rlbt.sh` | The RLBT launcher: stage A (steps 1-10) and stage B (to LSTEPS) on `mc/run.sh SPONT_PFX`; keeps checkpoints, stop rule. |
-| `eval.sh` | Older one-set evaluation wrapper (u_checks `a232b_one_set_eval.sh`); only held jobs use it. |
+| `eval.sh` · `eval_generate.py` | Evaluate one model on test sets: generate on the GPU, grade on the CPU, wait for the grades. |
+| `control.sh` · `control_reward.py` | The controls (GRPO, RLSD, RLRT, SDPO, OPSD) and RLBT v3, run with the public RLRT code; the grader that code calls. |
+| `place.sh` | Put downloaded checkpoints and data where the launchers look for them (links; a resume state is copied). |
 | `eqstep.py` | Equal-step table of the 200-step arms: 5-set mean by step (4 and 16 samples per problem). |
 | `curve.py` | Learning curves from the one-set evaluation summaries: one CSV and one PNG. |
 | `an_token_budget.py` | Accuracy at an equal test-token budget from existing evaluation outputs (no generation). |
@@ -21,12 +23,10 @@
 
 ## Entry points
 - Training: `train.sh NAME` -> `exp.py` -> `rlbt.sh` (methods `rlbt`, `ctrl_cont`) or the run copy
-  `/hdd_data/seungpil/scratch/analysis/u_checks_0925/a176_pub_train.sh` (methods `pub_<arm>`, `stage2_grpo`;
-  external veRL under `/hdd_data/seungpil/ext`). Method `cont` uses the run copy of `a225_round_coef.sh`.
-- Evaluation: `scripts/launch/a266_one_set_eval.sh NAME ACTOR_OR_MODEL_DIR set...` (`PROMPT_VARIANT` required, `EVAL_K` = samples per problem).
-- Waiting: `scripts/launch/a267_eval_wait.sh` queues the evaluations of each kept checkpoint in step order;
-  `scripts/launch/a267_after.sh WAIT_JOB ROW PV KIND LOC` submits ROW (via `train.sh --submit`) when WAIT_JOB is done and starts its waiter;
-  `scripts/launch/a268_after.sh` does the same and accepts `-` for no dependency.
+  `scripts/exp/control.sh` (methods `pub_<arm>`, `stage2_grpo`;
+  external veRL under `/hdd_data/seungpil/ext`). Method `cont` uses the closed `archive/launch_closed_1217/a225_round_coef.sh`.
+- Evaluation: `scripts/exp/eval.sh NAME ACTOR_OR_MODEL_DIR set...` (`PROMPT_VARIANT` required, `EVAL_K` = samples per problem).
+- Slurm (KISTI Hangang): `sbatch -J NAME --gres=gpu:4 scripts/slurm/node.sh train:ROW eval:LIST ...` runs one task per GPU; submit the same command again to continue a run.
 - Tables: `eqstep.py`, `curve.py`, `an_token_budget.py`.
 - Backup: `hf_sync.py`.
 
@@ -52,7 +52,7 @@ Columns (tab-separated, 14 fields, `-` = none/default):
   other keys are rlbt.sh knobs (VNAME VTAG TCTX COEF_A COEF_B TRUNC CHI BW REPC LRV ROLLN WKEY BN CUT_MAX CONFIG_NAME FROM).
 - `prio` queue priority · `pass` pass rule written before the run · `status` state or result (text only; no code reads it)
 
-Old launchers are in `scripts/launch/` and `archive/`; new experiments do not add launchers.
+Old launchers are in `archive/` (the last ones in `archive/launch_closed_1217/`); new experiments do not add launchers.
 
 ## Continue on another machine (12-15 handover)
 Paths and downloads: `docs/CHECKPOINTS.md` (write `configs/paths.local.yaml`, then `python3 scripts/exp/hf_fetch.py v3_start`). Where things are: `docs/STRUCTURE.md`. Plan: top of `docs/INTENT.md`. Short form:
@@ -60,4 +60,4 @@ Paths and downloads: `docs/CHECKPOINTS.md` (write `configs/paths.local.yaml`, th
 - Versions: `RLBT_v1_cont_coef1to025` (row `rl_W_rlbt_s3_L200`, done) · `RLBT_v2_mix_decay30_to_grpo` (row `rl_Wmix_rlbt_s3_L200`, saved step 30) · `RLBT_v3_2stage_v1step20_then_grpo` (row `rl_W2s_rlbt20grpo_s3_L180`, not started; see `tasks/todo.md`) · `GRPO` 200 · `RLRT` 190 · `RLSD` 200 (done) · `SDPO` 180 · `OPSD` 170.
 - Resume a control: put the state at `checkpoints/pub/W200_<arm>_s3/global_step_N`, write N into `latest_checkpointed_iteration.txt` there, run `bash scripts/exp/train.sh rl_W_<arm>_s3_L200 --submit` (resume is automatic; `--print` shows the command).
 - Resume RLBT v2: put the state in the stage-B lineage folder (name in `docs/INTENT.md`), write 30 (the last saved step) into `latest_checkpointed_iteration.txt`, run `bash scripts/exp/train.sh rl_Wmix_rlbt_s3_L200 --submit`. `RUN_ENV.txt`, `FIRST_REF_PFX.json` and the folder name are on HF under `resume/<VERSION>/lineage/`; package lists under `env/`.
-- Evaluate: `PROMPT_VARIANT=base_boxed EVAL_K=4 bash scripts/launch/a266_one_set_eval.sh NAME MODEL_DIR aime24` (sets: aime24 aime25 aime26 hmmt25 hmmt26; `EVAL_K=16` for the judgment), then `python scripts/exp/eqstep.py`.
+- Evaluate: `PROMPT_VARIANT=base_boxed EVAL_K=4 bash scripts/exp/eval.sh NAME MODEL_DIR aime24` (sets: aime24 aime25 aime26 hmmt25 hmmt26; `EVAL_K=16` for the judgment), then `python scripts/exp/eqstep.py`.

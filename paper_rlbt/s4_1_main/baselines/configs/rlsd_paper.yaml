@@ -1,0 +1,19 @@
+defaults:
+  - rlsd
+  - _self_
+
+# [A130 ADDED] RLSD as in the RLSD paper (math setting), on top of the vendored rlsd.yaml (lambda .5 -> 0 over 50 steps, eps_w .2 unchanged).
+actor_rollout_ref:
+  actor:
+    self_distillation:
+      # official teacher template (iie-ycx/RLSD teacher_hint_self_distill.jinja) minus its trailing <thought>/<answer> format sentence
+      # (our {prompt} already carries our own format instruction)
+      rlsd_template: |-
+        {prompt}
+
+        Here is a reference solution:
+        {ground_truth}
+
+        After understanding the reference solution, please try to solve this problem using your own approach below.
+      teacher_update_rate: 0.0     # frozen between syncs (keeps a separate teacher module)
+      teacher_sync_interval: 10    # paper: teacher <- actor every 10 training steps

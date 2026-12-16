@@ -26,18 +26,22 @@ def _read(p: Path) -> dict:
     return out
 
 
-def load() -> tuple[dict, dict, dict]:
+def load():   # -> (paths, hf, checkpoints); must run on the Python 3.6 of the Hangang nodes
     base, loc = _read(HERE / "paths.yaml"), _read(HERE / "paths.local.yaml")
     cfg = {s: {**base.get(s, {}), **loc.get(s, {})} for s in ("paths", "hf", "checkpoints")}
     for s in ("paths", "hf"):
         for k in cfg[s]:
             cfg[s][k] = os.environ.get("RLBT_" + k.upper(), cfg[s][k])
-    P = {}
+    raw = cfg["paths"]
 
-    def sub(v: str) -> str:
-        return re.sub(r"\$\{(\w+)\}", lambda m: P[m.group(1)], v)   # 아직 안 나온 키를 쓰면 KeyError(= 오타)
-    for k, v in cfg["paths"].items():
-        P[k] = sub(v)
+    def sub(v, seen=()):
+        def value(m):
+            k = m.group(1)
+            if k in seen:
+                raise ValueError("[paths] ${%s} refers to itself" % k)
+            return sub(raw[k], seen + (k,))   # unknown key -> KeyError (= typo)
+        return re.sub(r"\$\{(\w+)\}", value, v)
+    P = {k: sub(v) for k, v in raw.items()}
     ck = {}
     for k, v in cfg["checkpoints"].items():
         src, _, dst = (x.strip() for x in v.partition("->"))

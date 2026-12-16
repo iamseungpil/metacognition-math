@@ -1,0 +1,364 @@
+diff --git a/verl/trainer/config/rlsd_paper.yaml b/verl/trainer/config/rlsd_paper.yaml
+new file mode 100644
+index 0000000..e91fbb5
+--- /dev/null
++++ b/verl/trainer/config/rlsd_paper.yaml
+@@ -0,0 +1,19 @@
++defaults:
++  - rlsd
++  - _self_
++
++# [A130 ADDED] RLSD as in the RLSD paper (math setting), on top of the vendored rlsd.yaml (lambda .5 -> 0 over 50 steps, eps_w .2 unchanged).
++actor_rollout_ref:
++  actor:
++    self_distillation:
++      # official teacher template (iie-ycx/RLSD teacher_hint_self_distill.jinja) minus its trailing <thought>/<answer> format sentence
++      # (our {prompt} already carries our own format instruction)
++      rlsd_template: |-
++        {prompt}
++
++        Here is a reference solution:
++        {ground_truth}
++
++        After understanding the reference solution, please try to solve this problem using your own approach below.
++      teacher_update_rate: 0.0     # frozen between syncs (keeps a separate teacher module)
++      teacher_sync_interval: 10    # paper: teacher <- actor every 10 training steps
+diff --git a/verl/trainer/ppo/ray_trainer.py b/verl/trainer/ppo/ray_trainer.py
+index 1b25668..3472585 100644
+--- a/verl/trainer/ppo/ray_trainer.py
++++ b/verl/trainer/ppo/ray_trainer.py
+@@ -682,6 +682,10 @@ class RayPPOTrainer:
+ 
+ 
+     def _tokenize_teacher_prompt(self, messages, max_length, enable_thinking):
++        dump = os.environ.get("A130_DUMP_TEACHER")  # [A130] debug: teacher prompts of the first step
++        if dump and not os.path.exists(dump):
++            with open(dump, "w", encoding="utf8") as f:
++                f.writelines(json.dumps(m, ensure_ascii=False) + "\n" for m in messages)
+         return self.tokenizer.apply_chat_template(
+             messages,
+             tokenize=True,
+@@ -808,6 +812,11 @@ class RayPPOTrainer:
+             )
+             for i in range(batch_size)
+         ]
++        if os.environ.get("OPSD_REF_JSON"):  # [a268] OPSD: every row gets its fixed reference; a missing key stops the run
++            if not hasattr(self, "_opsd_refs"):
++                with open(os.environ["OPSD_REF_JSON"], encoding="utf8") as f:
++                    self._opsd_refs = json.load(f)
++            solution_strs = [self._opsd_refs[p] for p in prompt_texts]
+ 
+         def _build_teacher_message(i: int) -> list[dict]:
+             system_messages = batch.non_tensor_batch["raw_prompt"][i][:-1]
+diff --git a/verl/utils/_bert_padding_torch.py b/verl/utils/_bert_padding_torch.py
+new file mode 100644
+index 0000000..3c2d351
+--- /dev/null
++++ b/verl/utils/_bert_padding_torch.py
+@@ -0,0 +1,218 @@
++# Adapted from https://github.com/mlcommons/training_results_v1.1/blob/main/NVIDIA/benchmarks/bert/implementations/pytorch/padding.py
++
++import torch
++import torch.nn.functional as F
++from einops import rearrange, repeat
++
++
++class IndexFirstAxis(torch.autograd.Function):
++    @staticmethod
++    def forward(ctx, input, indices):
++        ctx.save_for_backward(indices)
++        assert input.ndim >= 2
++        ctx.first_axis_dim, other_shape = input.shape[0], input.shape[1:]
++        second_dim = other_shape.numel()
++        # TD [2022-03-04] For some reason torch.gather is a bit faster than indexing.
++        # return input[indices]
++        return torch.gather(
++            rearrange(input, "b ... -> b (...)"), 0, repeat(indices, "z -> z d", d=second_dim)
++        ).reshape(-1, *other_shape)
++
++    @staticmethod
++    def backward(ctx, grad_output):
++        (indices,) = ctx.saved_tensors
++        assert grad_output.ndim >= 2
++        other_shape = grad_output.shape[1:]
++        grad_output = rearrange(grad_output, "b ... -> b (...)")
++        grad_input = torch.zeros(
++            [ctx.first_axis_dim, grad_output.shape[1]],
++            device=grad_output.device,
++            dtype=grad_output.dtype,
++        )
++        # TD [2022-03-04] For some reason torch.scatter is a bit faster than indexing.
++        # grad_input[indices] = grad_output
++        grad_input.scatter_(0, repeat(indices, "z -> z d", d=grad_output.shape[1]), grad_output)
++        return grad_input.reshape(ctx.first_axis_dim, *other_shape), None
++
++
++index_first_axis = IndexFirstAxis.apply
++
++
++class IndexPutFirstAxis(torch.autograd.Function):
++    @staticmethod
++    def forward(ctx, values, indices, first_axis_dim):
++        ctx.save_for_backward(indices)
++        assert indices.ndim == 1
++        assert values.ndim >= 2
++        output = torch.zeros(
++            first_axis_dim, *values.shape[1:], device=values.device, dtype=values.dtype
++        )
++        # TD [2022-03-04] For some reason torch.scatter is a bit faster than indexing.
++        output[indices] = values
++        # output.scatter_(0, repeat(indices, 'z -> z d', d=values.shape[1]), values)
++        return output
++
++    @staticmethod
++    def backward(ctx, grad_output):
++        (indices,) = ctx.saved_tensors
++        # TD [2022-03-04] For some reason torch.gather is a bit faster than indexing.
++        grad_values = grad_output[indices]
++        # grad_values = torch.gather(grad_output, 0, repeat(indices, 'z -> z d', d=grad_output.shape[1]))
++        return grad_values, None, None
++
++
++index_put_first_axis = IndexPutFirstAxis.apply
++
++
++class IndexFirstAxisResidual(torch.autograd.Function):
++    @staticmethod
++    def forward(ctx, input, indices):
++        ctx.save_for_backward(indices)
++        assert input.ndim >= 2
++        ctx.first_axis_dim, other_shape = input.shape[0], input.shape[1:]
++        second_dim = other_shape.numel()
++        # TD [2022-03-04] For some reason torch.gather is a bit faster than indexing.
++        output = input[indices]
++        # We don't want to reshape input (b ... -> b (...)) since it could change the channel_last
++        # memory format to channel_first. In other words, input might not be contiguous.
++        # If we don't detach, Pytorch complains about output being a view and is being modified inplace
++        return output, input.detach()
++
++    @staticmethod
++    def backward(ctx, grad_output, grad_residual):
++        (indices,) = ctx.saved_tensors
++        assert grad_output.ndim >= 2
++        other_shape = grad_output.shape[1:]
++        assert grad_residual.shape[1:] == other_shape
++        grad_input = grad_residual
++        # grad_input[indices] += grad_output
++        indices = indices.reshape(indices.shape[0], *((1,) * (grad_output.ndim - 1)))
++        indices = indices.expand_as(grad_output)
++        grad_input.scatter_add_(0, indices, grad_output)
++        return grad_input.reshape(ctx.first_axis_dim, *other_shape), None
++
++
++index_first_axis_residual = IndexFirstAxisResidual.apply
++
++
++def unpad_input(hidden_states, attention_mask, unused_mask=None):
++    """
++    Arguments:
++        hidden_states: (batch, seqlen, ...)
++        attention_mask: (batch, seqlen), bool / int, 1 means valid and 0 means not valid.
++        unused_mask: (batch, seqlen), bool / int, 1 means the element is allocated but unused.
++    Return:
++        hidden_states: (total_nnz, ...), where total_nnz = number of tokens selected in attention_mask + unused_mask.
++        indices: (total_nnz), the indices of masked tokens from the flattened input sequence.
++        cu_seqlens: (batch + 1), the cumulative sequence lengths, used to index into hidden_states.
++        max_seqlen_in_batch: int
++        seqused: (batch), returns the number of tokens selected in attention_mask + unused_mask.
++    """
++    all_masks = (attention_mask + unused_mask) if unused_mask is not None else attention_mask
++    seqlens_in_batch = all_masks.sum(dim=-1, dtype=torch.int32)
++    used_seqlens_in_batch = attention_mask.sum(dim=-1, dtype=torch.int32)
++    indices = torch.nonzero(all_masks.flatten(), as_tuple=False).flatten()
++    max_seqlen_in_batch = seqlens_in_batch.max().item()
++    cu_seqlens = F.pad(torch.cumsum(seqlens_in_batch, dim=0, dtype=torch.int32), (1, 0))
++    # TD [2022-03-04] We don't want to index with a bool mask, because Pytorch will expand the
++    # bool mask, then call nonzero to get the indices, then index with those. The indices is @dim
++    # times larger than it needs to be, wasting memory. It's faster and more memory-efficient to
++    # index with integer indices. Moreover, torch's index is a bit slower than it needs to be,
++    # so we write custom forward and backward to make it a bit faster.
++    return (
++        index_first_axis(rearrange(hidden_states, "b s ... -> (b s) ..."), indices),
++        indices,
++        cu_seqlens,
++        max_seqlen_in_batch,
++        used_seqlens_in_batch, 
++    )
++
++
++def unpad_input_for_concatenated_sequences(hidden_states, attention_mask_in_length):
++    """
++    Supports concatenating short samples in one sequence. The attention_mask_in_length is utilized to mask other short samples. It helps efficient training of variant lengths-based samples (e.g., the supervised fine-tuning task in large language model).
++    The motivation for this function is explained [here](https://github.com/Dao-AILab/flash-attention/issues/432#issuecomment-1668822286).
++    
++    For example, if batch = 3 and seqlen = 6, the attention_mask_in_length is:
++        ```
++        [
++          [2, 3, 0, 0, 0, 0],
++          [3, 2, 0, 0, 0, 0],
++          [6, 0, 0, 0, 0, 0]
++        ]
++        ```
++    , which refers to the 3D-attention mask:
++        ```
++        [
++          [
++            [1, 0, 0, 0, 0, 0],
++            [1, 1, 0, 0, 0, 0],
++            [0, 0, 1, 0, 0, 0],
++            [0, 0, 1, 1, 0, 0],
++            [0, 0, 1, 1, 1, 0],
++            [0, 0, 0, 0, 0, 1]
++          ],
++          [
++            [1, 0, 0, 0, 0, 0],
++            [1, 1, 0, 0, 0, 0],
++            [1, 1, 1, 0, 0, 0],
++            [0, 0, 0, 1, 0, 0],
++            [0, 0, 0, 1, 1, 0],
++            [0, 0, 0, 0, 0, 1]
++          ],
++          [
++            [1, 0, 0, 0, 0, 0],
++            [1, 1, 0, 0, 0, 0],
++            [1, 1, 1, 0, 0, 0],
++            [1, 1, 1, 1, 0, 0],
++            [1, 1, 1, 1, 1, 0],
++            [1, 1, 1, 1, 1, 1]
++          ]
++        ]
++        ```.
++
++    Arguments:
++        hidden_states: (batch, seqlen, ...)
++        attention_mask_in_length: (batch, seqlen), int, a nonzero number (e.g., 1, 2, 3, etc.) means length of concatenated sequence in b-th batch, and 0 means none.
++    Return:
++        hidden_states: (total_nnz, ...), where total_nnz = number of tokens in selected in attention_mask.
++        indices: (total_nnz), the indices of non-masked tokens from the flattened input sequence.
++        cu_seqlens: (batch + 1), the cumulative sequence lengths, used to index into hidden_states.
++        max_seqlen_in_batch: int
++    """
++    length = attention_mask_in_length.sum(dim=-1)
++    seqlen = attention_mask_in_length.size(-1)
++    attention_mask_2d = torch.arange(seqlen, device=length.device, dtype=length.dtype).expand(len(length), seqlen) < length.unsqueeze(1)
++    real_indices_idx = torch.nonzero(attention_mask_in_length.flatten(), as_tuple=False).flatten()
++    seqlens_in_batch = attention_mask_in_length.flatten()[real_indices_idx]
++    indices = torch.nonzero(attention_mask_2d.flatten(), as_tuple=False).flatten()
++    max_seqlen_in_batch = seqlens_in_batch.max().item()
++    cu_seqlens = F.pad(torch.cumsum(seqlens_in_batch, dim=0, dtype=torch.int32), (1, 0))
++    # TD [2022-03-04] We don't want to index with a bool mask, because Pytorch will expand the
++    # bool mask, then call nonzero to get the indices, then index with those. The indices is @dim
++    # times larger than it needs to be, wasting memory. It's faster and more memory-efficient to
++    # index with integer indices. Moreover, torch's index is a bit slower than it needs to be,
++    # so we write custom forward and backward to make it a bit faster.
++    return (
++        index_first_axis(rearrange(hidden_states, "b s ... -> (b s) ..."), indices),
++        indices,
++        cu_seqlens,
++        max_seqlen_in_batch,
++    )
++
++
++def pad_input(hidden_states, indices, batch, seqlen):
++    """
++    Arguments:
++        hidden_states: (total_nnz, ...), where total_nnz = number of tokens in selected in attention_mask.
++        indices: (total_nnz), the indices that represent the non-masked tokens of the original padded input sequence.
++        batch: int, batch size for the padded sequence.
++        seqlen: int, maximum sequence length for the padded sequence.
++    Return:
++        hidden_states: (batch, seqlen, ...)
++    """
++    dim = hidden_states.shape[-1]
++    # output = torch.zeros((batch * seqlen), dim, device=hidden_states.device, dtype=hidden_states.dtype)
++    # output[indices] = hidden_states
++    output = index_put_first_axis(hidden_states, indices, batch * seqlen)
++    return rearrange(output, "(b s) ... -> b s ...", b=batch)
+diff --git a/verl/utils/attention_utils.py b/verl/utils/attention_utils.py
+index ae66e53..01e359a 100644
+--- a/verl/utils/attention_utils.py
++++ b/verl/utils/attention_utils.py
+@@ -27,7 +27,10 @@ def _get_attention_functions() -> tuple[Callable, Callable, Callable, Callable]:
+     if is_torch_npu_available(check_device=False):
+         from verl.utils.npu_flash_attn_utils import index_first_axis, pad_input, rearrange, unpad_input
+     else:
+-        from flash_attn.bert_padding import index_first_axis, pad_input, rearrange, unpad_input
++        try:
++            from flash_attn.bert_padding import index_first_axis, pad_input, rearrange, unpad_input
++        except ImportError:  # [A130] no flash-attn on aarch64
++            from verl.utils._bert_padding_torch import index_first_axis, pad_input, rearrange, unpad_input
+ 
+     _index_first_axis, _pad_input, _rearrange, _unpad_input = index_first_axis, pad_input, rearrange, unpad_input
+ 
+diff --git a/verl/utils/checkpoint/fsdp_checkpoint_manager.py b/verl/utils/checkpoint/fsdp_checkpoint_manager.py
+index 2bd57d9..7f264ac 100644
+--- a/verl/utils/checkpoint/fsdp_checkpoint_manager.py
++++ b/verl/utils/checkpoint/fsdp_checkpoint_manager.py
+@@ -53,6 +53,20 @@ class FSDPConfig:
+     world_size: int
+ 
+ 
++def load_optimizer_state_on_cpu(optimizer, state_dict):
++    """[A130] load_state_dict copies each state to the device of its parameter; point the parameters at empty CPU
++    tensors during the call so that the Adam state does not go to the GPU next to the vLLM memory."""
++    params = [p for g in optimizer.param_groups for p in g["params"]]
++    data = [p.data for p in params]
++    for p in params:
++        p.data = torch.empty(0, dtype=p.dtype)
++    try:
++        optimizer.load_state_dict(state_dict)
++    finally:
++        for p, d in zip(params, data, strict=True):
++            p.data = d
++
++
+ class FSDPCheckpointManager(BaseCheckpointManager):
+     """
+     Manage FSDP checkpointing in SPMD training.
+@@ -141,8 +155,8 @@ class FSDPCheckpointManager(BaseCheckpointManager):
+             if self.should_load_optimizer:
+                 remote_optim_path = os.path.join(local_path, f"optim_world_size_{self.world_size}_rank_{self.rank}.pt")
+                 local_optim_path = copy_to_local(remote_optim_path)
+-                optimizer_state_dict = torch.load(local_optim_path, weights_only=False)
+-                self.optimizer.load_state_dict(optimizer_state_dict)
++                optimizer_state_dict = torch.load(local_optim_path, weights_only=False, map_location="cpu")
++                load_optimizer_state_on_cpu(self.optimizer, optimizer_state_dict)
+                 log_with_rank(f"Loaded optimizer from {remote_optim_path}", rank=self.rank, logger=logger)
+ 
+         if self.should_load_extra:
+diff --git a/verl/utils/torch_functional.py b/verl/utils/torch_functional.py
+index 8f87083..9df898d 100644
+--- a/verl/utils/torch_functional.py
++++ b/verl/utils/torch_functional.py
+@@ -624,7 +624,7 @@ def log_probs_from_logits_response_rmpad(input_ids, attention_mask, logits_rmpad
+         logits_rmpad: [total_nnz, vocab_size]
+         response_length: int
+     """
+-    from flash_attn.bert_padding import pad_input, unpad_input
++    from verl.utils.attention_utils import pad_input, unpad_input  # [A130]
+ 
+     batch_size, seqlen = input_ids.shape
+     input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask=attention_mask)
+@@ -653,7 +653,7 @@ def log_probs_from_logits_all_rmpad(input_ids_rmpad, logits_rmpad, indices, batc
+         seqlen: int
+         response_length: int
+     """
+-    from flash_attn.bert_padding import pad_input
++    from verl.utils.attention_utils import pad_input  # [A130]
+ 
+     input_ids_rmpad = input_ids_rmpad.transpose(0, 1)  # transpose back to [total_nnz, 1]
+     input_ids_rmpad = input_ids_rmpad.squeeze(-1)
+diff --git a/verl/workers/rollout/vllm_rollout/vllm_async_server.py b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
+index 71178f9..b649f7e 100644
+--- a/verl/workers/rollout/vllm_rollout/vllm_async_server.py
++++ b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
+@@ -202,7 +202,8 @@ class vLLMHttpServer:
+ 
+         self.config: RolloutConfig = omega_conf_to_dataclass(config)
+         self.model_config: HFModelConfig = omega_conf_to_dataclass(model_config, dataclass_type=HFModelConfig)
+-        self.config.max_model_len = get_max_position_embeddings(self.model_config.hf_config)
++        if self.config.max_model_len is None:  # [A130] keep the configured value
++            self.config.max_model_len = get_max_position_embeddings(self.model_config.hf_config)
+         self.rollout_mode = rollout_mode
+         self.workers = workers
+ 

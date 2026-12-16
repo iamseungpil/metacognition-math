@@ -1,0 +1,1 @@
+../../paper/figures/style_1106.py

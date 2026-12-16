@@ -16,7 +16,7 @@ from mc.context import VARIANTS
 from mc import train_hook as H
 from mc.probe import score
 
-TOK_PATH = Path("/hdd_data/seungpil/scratch/models/Qwen3-4B-Instruct-2507")
+TOK_PATH = Path(__import__("scripts.exp.paths", fromlist=["P"]).P["models"]) / "Qwen3-4B-Instruct-2507"
 PLEN = 2
 
 class _Tok:

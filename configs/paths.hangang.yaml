@@ -1,0 +1,11 @@
+# KISTI Hangang (12-17). Copy to configs/paths.local.yaml (not in Git): cp configs/paths.hangang.yaml configs/paths.local.yaml
+# /appsdata is never purged: code, environments, downloaded checkpoints, results. /scratch loses files unused for 15 days: running jobs only.
+root: /scratch/x3900a01/seungpil/rlbt
+repo: /appsdata/x3900a01/seungpil/rlbt/code
+keep: /appsdata/x3900a01/seungpil/rlbt
+work: ${root}/scratch
+ext_verl: ${keep}/ext/self-distillation-analysis
+envs: ${keep}/envs
+env_verl: ${envs}/verl09
+env_pub: ${envs}/sdanalysis
+env_cpu: ${envs}/verl09

@@ -93,7 +93,7 @@ export MC_CKPT_DIR="${CKPT_DIR}"
 MAX_RESP="${RESP_LEN}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-$((MAX_PROMPT + MAX_RESP + 256))}"
 
-export RAY_TMPDIR="${ROOT}/r/$(printf '%s' "${LINEAGE}" | md5sum | cut -c1-8)"
+export RAY_TMPDIR="${RLBT_RAY_TMP:-${ROOT}/r}/$(printf '%s' "${LINEAGE}" | md5sum | cut -c1-8)"
 mkdir -p "${RAY_TMPDIR}" "${CKPT_DIR}" "${WORK}/logs"
 # 루트 디스크 보호(0922): 임시·컴파일 캐시를 전부 HDD 로 돌린다.
 export TMPDIR="${ROOT}/tmp"
