@@ -206,6 +206,41 @@ if os.environ.get("MC_LEAN_LOGITS") == "1":
     patch_lean_logits()
 
 
+def shard_adam(state, rank, world):
+    """Adam state of a one-GPU checkpoint (one flat vector per FSDP block) -> the part of `rank`, split as FSDP splits its flat parameters."""
+    from torch.distributed.fsdp._flat_param import FlatParamHandle
+    cut = lambda v: FlatParamHandle._get_shard(v, rank, world)[0] if v.dim() else v   # noqa: E731
+    return {**state, "state": {i: {k: cut(v) for k, v in st.items()} for i, st in state["state"].items()}}
+
+
+def patch_resume_from_one_gpu():
+    """12-17: a run saved on one GPU can continue on several. Only used when the checkpoint has the one-GPU files and none for the current number of GPUs."""
+    import torch
+    from torch.distributed.fsdp import FullStateDictConfig, StateDictType
+    from verl.utils.checkpoint import fsdp_checkpoint_manager as F
+    cls = F.FSDPCheckpointManager; orig = cls.load_checkpoint
+
+    def load(self, local_path, *args, **kw):
+        f = lambda what, w, r: os.path.join(local_path or "", f"{what}_world_size_{w}_rank_{r}.pt")   # noqa: E731
+        if not local_path or self.world_size == 1 or os.path.exists(f("model", self.world_size, 0)) or not os.path.exists(f("model", 1, 0)):
+            return orig(self, local_path, *args, **kw)
+        read = lambda what: torch.load(f(what, 1, 0), map_location="cpu", weights_only=False, mmap=True)   # noqa: E731
+        with F.get_fsdp_state_ctx(self.model, StateDictType.FULL_STATE_DICT, FullStateDictConfig(), None):
+            self.model.load_state_dict(read("model"))
+        if self.should_load_optimizer:
+            sd = shard_adam(read("optim"), self.rank, self.world_size)
+            for i, p in enumerate(p for g in self.optimizer.param_groups for p in g["params"]):
+                assert sd["state"][i]["exp_avg"].numel() == p.numel(), (i, sd["state"][i]["exp_avg"].shape, p.shape)
+            self.optimizer.load_state_dict(sd)
+        if self.should_load_extra and self.lr_scheduler is not None:
+            self.lr_scheduler.load_state_dict(read("extra_state")["lr_scheduler"])
+        print(f"[MC] rank {self.rank}/{self.world_size}: continued from a one-GPU checkpoint {local_path}", flush=True)
+    cls.load_checkpoint = load
+
+
+patch_resume_from_one_gpu()
+
+
 class MCRefWorker(ActorRolloutRefWorker):
     @register(dispatch_mode=Dispatch.ONE_TO_ALL)
     def init_model(self):   # MC_TEACHER_PATH(12-03, back 12-08): 얼린 ref(= 선생님·`mc_tree_score`) 무게만 이 경로(토크나이저·구조 같다고 가정) · 비면 verl 그대로

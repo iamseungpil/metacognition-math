@@ -1,9 +1,9 @@
 diff --git a/tests/test_row_chunks_on_cpu.py b/tests/test_row_chunks_on_cpu.py
 new file mode 100644
-index 0000000..13f5ecb
+index 0000000..69d4225
 --- /dev/null
 +++ b/tests/test_row_chunks_on_cpu.py
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,47 @@
 +"""The block-wise log-probabilities must equal the one-call formulas, values and gradients, in the training dtypes."""
 +import pytest
 +import torch
@@ -30,6 +30,27 @@ index 0000000..13f5ecb
 +    ((new * w).sum() + (new_top.float() * w[:, None]).sum()).backward()
 +    ((old * w).sum() + (old_top.float() * w[:, None]).sum()).backward()
 +    assert torch.allclose(a.grad, b.grad, atol=0 if dtype == torch.float32 else 1e-2, rtol=1e-5 if dtype == torch.float32 else 2e-2)
++
++
++def test_step_with_state_on_cpu_is_the_same_update():
++    from verl.utils.torch_functional import step_with_state_on_cpu
++
++    def run(step):
++        torch.manual_seed(1)
++        m = torch.nn.Sequential(torch.nn.Linear(7, 5), torch.nn.Linear(5, 3), torch.nn.Linear(3, 3))
++        opt = torch.optim.AdamW(m.parameters(), lr=1e-2, weight_decay=0.01, foreach=False)
++        sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, s / 3))
++        for i in range(6):
++            opt.zero_grad()
++            m[:2](torch.randn(4, 7)).square().mean().backward()  # the last layer never has a gradient
++            step(opt)
++            if i % 2:
++                sched.step()
++        return m.state_dict(), opt.state_dict()["state"]
++
++    (w0, s0), (w1, s1) = run(lambda o: o.step()), run(step_with_state_on_cpu)
++    assert all(torch.equal(w0[k], w1[k]) for k in w0) and s0.keys() == s1.keys()
++    assert all(torch.equal(s0[i][k], s1[i][k]) for i in s0 for k in s0[i])
 diff --git a/verl/trainer/config/rlsd_paper.yaml b/verl/trainer/config/rlsd_paper.yaml
 new file mode 100644
 index 0000000..e91fbb5
@@ -359,10 +380,10 @@ index 2bd57d9..7f264ac 100644
  
          if self.should_load_extra:
 diff --git a/verl/utils/torch_functional.py b/verl/utils/torch_functional.py
-index 8f87083..1b52896 100644
+index 8f87083..08e1b16 100644
 --- a/verl/utils/torch_functional.py
 +++ b/verl/utils/torch_functional.py
-@@ -95,11 +95,30 @@ def logprobs_from_logits(logits, labels, inplace_backward=True):
+@@ -95,11 +95,54 @@ def logprobs_from_logits(logits, labels, inplace_backward=True):
          output = output.view(*batch_dim)
      elif NPU_CROSS_ENTROPY_LOSS_AVAILABLE:
          output = logprobs_from_logits_torch_npu(logits, labels)
@@ -375,6 +396,30 @@ index 8f87083..1b52896 100644
      return output
  
  
++@torch.no_grad()
++def step_with_state_on_cpu(optimizer):
++    """optimizer.step() with the Adam state kept in CPU memory; only the parameter being updated has its state on the GPU.
++
++    The same update as one step() call with foreach=False, because Adam treats every parameter separately. Without this the
++    state of the first mini-batch update (twice the model size) stays on the GPU while the next mini-batch is trained.
++    """
++    params = [p for group in optimizer.param_groups for p in group["params"] if p.grad is not None]
++    grads = [p.grad for p in params]
++    for p in params:
++        p.grad = None
++    for p, grad in zip(params, grads, strict=True):
++        state = optimizer.state.get(p, {})
++        for key, value in state.items():
++            if torch.is_tensor(value) and value.dim() > 0:
++                state[key] = value.to(p.device)
++        p.grad = grad
++        optimizer.step()
++        p.grad = None
++        for key, value in optimizer.state[p].items():
++            if torch.is_tensor(value) and value.dim() > 0:
++                optimizer.state[p][key] = value.cpu()
++
++
 +def map_row_chunks(fn, *tensors, rows=1024):
 +    """Apply fn to blocks of rows and concatenate the results.
 +
@@ -393,7 +438,7 @@ index 8f87083..1b52896 100644
  def logprobs_from_logits_flash_attn(
      logits: torch.Tensor, labels: torch.Tensor, inplace_backward: bool = True
  ) -> torch.Tensor:
-@@ -624,7 +643,7 @@ def log_probs_from_logits_response_rmpad(input_ids, attention_mask, logits_rmpad
+@@ -624,7 +667,7 @@ def log_probs_from_logits_response_rmpad(input_ids, attention_mask, logits_rmpad
          logits_rmpad: [total_nnz, vocab_size]
          response_length: int
      """
@@ -402,7 +447,7 @@ index 8f87083..1b52896 100644
  
      batch_size, seqlen = input_ids.shape
      input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask=attention_mask)
-@@ -653,7 +672,7 @@ def log_probs_from_logits_all_rmpad(input_ids_rmpad, logits_rmpad, indices, batc
+@@ -653,7 +696,7 @@ def log_probs_from_logits_all_rmpad(input_ids_rmpad, logits_rmpad, indices, batc
          seqlen: int
          response_length: int
      """
@@ -412,7 +457,7 @@ index 8f87083..1b52896 100644
      input_ids_rmpad = input_ids_rmpad.transpose(0, 1)  # transpose back to [total_nnz, 1]
      input_ids_rmpad = input_ids_rmpad.squeeze(-1)
 diff --git a/verl/workers/actor/dp_actor.py b/verl/workers/actor/dp_actor.py
-index b0b350f..3c71b9c 100644
+index b0b350f..133da33 100644
 --- a/verl/workers/actor/dp_actor.py
 +++ b/verl/workers/actor/dp_actor.py
 @@ -64,6 +64,15 @@ class TrustRegionTeacher(nn.Module):
@@ -455,6 +500,29 @@ index b0b350f..3c71b9c 100644
  
                      # Compute sum_pi_squared if requested (for optimal_token_baseline)
                      if calculate_sum_pi_squared:
+@@ -587,6 +598,8 @@ class DataParallelPPOActor(BasePPOActor):
+         if self.scaler is not None:
+             self.scaler.step(self.actor_optimizer)
+             self.scaler.update()
++        elif getattr(self, "optimizer_state_on_cpu", False):
++            verl_F.step_with_state_on_cpu(self.actor_optimizer)
+         else:
+             self.actor_optimizer.step()
+         return grad_norm
+diff --git a/verl/workers/fsdp_workers.py b/verl/workers/fsdp_workers.py
+index a4cc4d2..ad63009 100644
+--- a/verl/workers/fsdp_workers.py
++++ b/verl/workers/fsdp_workers.py
+@@ -940,8 +940,7 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
+         assert self._is_actor
+         if self._is_offload_param:
+             load_fsdp_model_to_gpu(self.actor_module_fsdp)
+-        if self._is_offload_optimizer:
+-            load_fsdp_optimizer(optimizer=self.actor_optimizer, device_id=get_device_id())
++        self.actor.optimizer_state_on_cpu = self._is_offload_optimizer  # the step moves the state itself, one parameter at a time
+ 
+         with self.ulysses_sharding_manager:
+             data = data.to("cpu")  # data will to device with each micro batch on actor.update_policy
 diff --git a/verl/workers/rollout/vllm_rollout/vllm_async_server.py b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
 index 71178f9..b649f7e 100644
 --- a/verl/workers/rollout/vllm_rollout/vllm_async_server.py

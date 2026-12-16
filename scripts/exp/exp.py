@@ -98,6 +98,8 @@ def main(argv):
         sys.exit(__doc__)
     name, mode = argv[0], (argv[1] if len(argv) > 1 else "--print")
     r = resolve(name, rows())
+    if len(argv) > 2:   # --run STEPS: stop early at this step; the next run of the row continues from there
+        r["steps"] = str(int(argv[2]))
     cmd = command(r)
     print(banner(r), file=sys.stderr)
     if mode == "--print":

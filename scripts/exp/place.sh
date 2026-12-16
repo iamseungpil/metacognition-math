@@ -3,6 +3,7 @@
 # a resume state is COPIED, because training deletes older steps of its own run folder.
 #   place.sh                         link all models and data
 #   place.sh resume VERSION STEP     copy hf_ckpt/resume/VERSION/global_step_STEP into the run folder of that version
+#   place.sh gpus N                  let version 2 continue on N GPUs (the launcher compares RUN_ENV.txt, which names the number of GPUs)
 set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/paths.sh" >/dev/null
 HF="$RLBT_KEEP/hf_ckpt"
@@ -38,4 +39,6 @@ resume() {
   echo "[place] $dst ready"
 }
 
-case "${1:-all}" in all) link_all ;; resume) resume "$2" "$3" ;; *) sed -n '2,6p' "$0"; exit 2 ;; esac
+gpus() { local f="$RLBT_CKPT/$V2/RUN_ENV.txt"; sed -i -E "s/ N_GPUS=[0-9]+//; s/\$/ N_GPUS=$1/" "$f"; tail -c 60 "$f"; }
+
+case "${1:-all}" in all) link_all ;; resume) resume "$2" "$3" ;; gpus) gpus "$2" ;; *) sed -n '2,7p' "$0"; exit 2 ;; esac

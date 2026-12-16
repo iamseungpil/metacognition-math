@@ -60,6 +60,7 @@ cleaner() {   # $1=CK : keep only the latest global_step
 keeper() {    # $1=CK $2.. = steps to keep (model shards hard-linked, optimizer removed, .kept)
   local CK=$1; shift
   ( for s in "$@"; do [ -z "$SMK" ] || break; N=${VNAME:?VNAME}_s${SD}_step$s; [ -e $KP/$N/.kept ] && continue
+      [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -gt "$s" ] && { echo "[rlbt] step $s is already past - not kept"; continue; }   # 12-17: else a resumed run waits for it forever and keeps nothing later
       until [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null)" = $s ] && [ -d $CK/global_step_$s/actor/huggingface ]; do sleep 30; done
       sleep 60; mkdir -p $KP/$N && cp -al $CK/global_step_$s/actor $KP/$N/ && rm -f $KP/$N/actor/optim_* $KP/$N/actor/extra_state_* && touch $KP/$N/.kept && echo "[rlbt] $(date +%H:%M) kept $N" ; done ) &
 }

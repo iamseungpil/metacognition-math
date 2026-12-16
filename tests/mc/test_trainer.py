@@ -271,3 +271,12 @@ def test_tree_score_respects_sliding_window_layers():
     ref = [lg[t - 1 + j, blk[j]].item() for j in range(1, len(blk))]
     out = T.tree_score(m, ids, [(t, blk, len(blk) - 1)], per_token=True)[0]
     assert max(abs(a - b) for a, b in zip(ref, out)) < 1e-3
+
+
+def test_shard_adam_splits_like_fsdp_and_loses_nothing():
+    import torch
+    from mc.ref_worker import shard_adam
+    v = torch.arange(10.0)
+    parts = [shard_adam({"state": {0: {"step": torch.tensor(30.0), "exp_avg": v}}, "param_groups": []}, r, 4)["state"][0] for r in range(4)]
+    assert all(p["exp_avg"].numel() == 3 and p["step"] == 30 for p in parts)
+    assert torch.equal(torch.cat([p["exp_avg"] for p in parts])[:10], v)
