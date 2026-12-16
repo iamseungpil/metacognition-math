@@ -38,7 +38,7 @@ scripts/exp/train.sh NAME --submit   # submit to the GPU queue (priority = prio 
 ```
 Before `--submit` (docs/INTENT.md §7-1): look for the knob in `docs/TRIED_AXES_1205.md` and the ledger, write the hypothesis
 and pass rule, compare `--dry` with the base row's `--dry` (every differing token is the one change), and read the step-1 and
-step-10 metrics against the base row. Step metrics: RLBT rows in `logs/queue_<NAME>.log` (`[MC][PFX] step=` lines);
+step-10 metrics against the base row. `python3.12 scripts/exp/status.py [ROW]` prints reward, cut share, length, entropy and time per step of every run. Step metrics: RLBT rows in `logs/queue_<NAME>.log` (`[MC][PFX] step=` lines);
 public rows in `logs/pub_<LPFX><arm>_s<seed>.log`.
 
 ## Add an experiment = add one row

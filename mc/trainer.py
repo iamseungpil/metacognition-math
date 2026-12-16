@@ -433,6 +433,8 @@ def _ray_env() -> dict:
            # 0928: 잡마다 각자 Ray → job id 가 같아 vLLM 가중치 소켓(/tmp/rl-colocate-zmq-…)이 겹친다 → 잡 꼬리표
            # (verl09 vllm_rollout.py·utils.py 가 job id 뒤에 붙임, docs/ENV_verl09.md).
            "MC_ZMQ_TAG": os.environ.get("MC_ZMQ_TAG") or f"-mc{os.getpid()}"}
+    # 12-17: on several GPUs Ray's per-process CUDA_VISIBLE_DEVICES was ignored (all ranks opened GPU 0); with this verl picks the GPU itself (Worker.set_device)
+    env["RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES"] = "1"
     for k in WORKER_ENV_KEYS:
         if os.environ.get(k) is not None:      # 미설정 ≠ 빈 문자열
             env[k] = os.environ[k]
