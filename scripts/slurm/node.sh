@@ -8,6 +8,7 @@
 # One GPU node, all tasks at the same time, one GPU per task (ROW@4 = one run on four GPUs).
 #   usage: sbatch -J NAME --gres=gpu:N scripts/slurm/node.sh TASK [TASK ...]      (N = GPUs of all tasks together, at most 4)
 #   TASK = train:ROW[@GPUS[:STEP]]  (STEP: stop at this step; A+B runs B after A on the same GPUs)  run row ROW of scripts/exp/experiments.tsv; it continues from its newest checkpoint
+#        | smoke:ROW[@GPUS]   two steps of 32 problems of a control row (pub_<arm>), nothing kept; check a new row before train:
 #        | eval:LIST           take evaluations from LIST (lines: NAME MODEL_DIR SAMPLES SET) until none is left; several tasks and jobs can share a LIST
 # A run that needs more than 24 hours is continued by submitting the same command again (never automatically).
 set -uo pipefail
@@ -23,6 +24,8 @@ run_task() { case "$1" in
   *+*) run_task "${1%%+*}" && run_task "${1#*+}" ;;
   train:*@*) local row=${1#train:} n; n=${row##*@}; N_GPUS=${n%%:*} SAVE_FREQ=${SAVE_FREQ:-2} "$RLBT_ENV_VERL/bin/python" scripts/exp/exp.py "${row%@*}" --run $(case $n in *:*) echo "${n##*:}" ;; esac) ;;
   train:*) SAVE_FREQ=${SAVE_FREQ:-5} "$RLBT_ENV_VERL/bin/python" scripts/exp/exp.py "${1#train:}" --run ;;
+  smoke:*) local row=${1#smoke:} n; n=${row##*@}; [ "$n" = "$row" ] && n=1   # two steps of 32 problems, nothing kept: the check before a new row
+    ( export SMOKE=1 SMOKE_TB=32 N_GPUS=$n; bash -c "$("$RLBT_ENV_VERL/bin/python" scripts/exp/exp.py "${row%@*}" 2>/dev/null)" ) ;;
   eval:*) SLURM_LOCALID= bash scripts/slurm/eval_worker.sh "${1#eval:}" ;; *) echo "[node] unknown task $1" >&2; return 2 ;; esac; }
 
 PIDS=(); i=0; g=0

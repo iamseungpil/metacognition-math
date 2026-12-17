@@ -19,6 +19,14 @@
 | `hf_fetch.py` | Downloads checkpoints and data from Hugging Face into the paths of `configs/paths.yaml` (`--list`, `--dry`, registry names). |
 | `an_think_format.py` | CPU check of stored thinking-mode answers: how often the first box is inside the thinking block (run before thinking-mode RLBT). |
 | `hf_sync.py` | Backs up the public-setting runs to private Hugging Face repos and checks sizes and hashes. |
+| `eval_todo.py` | List the evaluations still missing (by samples, sets, steps, models) as a LIST for `eval:LIST` / `fill.sh`. |
+| `status.py` | Reward, cut share, length, entropy and time of the last step of every run. |
+| `cut_check.py` · `size_check.sh` | Before a new model size: where to end the first attempt (thinking on and off), then the first attempts, the cut and two RLBT steps. |
+| `../slurm/node.sh` | One Slurm job on one node: `train:ROW@GPUS`, `smoke:ROW@GPUS` (two steps, nothing kept), `eval:LIST`; one task per GPU group. |
+| `../slurm/train_nodes.sh` | Several training rows in one job, one node each (the account may run 5 jobs at a time). |
+| `../slurm/eval_nodes.sh` · `eval_worker.sh` | Evaluations on several nodes; a worker takes the next unclaimed line of the lists. |
+| `../slurm/fill.sh` | Start evaluation workers on the idle GPUs of a running job. |
+| `../slurm/freeze.sh` | Put the last commit into the frozen copy a job runs from (never while that copy runs). |
 | `README.md` | This file. |
 
 ## Entry points
