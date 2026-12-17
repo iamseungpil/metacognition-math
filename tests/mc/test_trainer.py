@@ -14,11 +14,9 @@ from mc import trainer as T
 
 ROOT = Path(__file__).resolve().parents[2]
 
-
 def run_sh(env, steps="20", arm="SPONT_PFX"):
     """`mc/run.sh <arm> 2 <steps> --dry-run` (CompletedProcess) — 체크포인트·잡을 건드리지 않는다."""
     return subprocess.run(["bash", "mc/run.sh", arm, "2", steps, "--dry-run"], cwd=ROOT, env=env, capture_output=True, text=True)
-
 
 class FakeTok:
     """글자 수 = 토큰 수 · chat 템플릿 = 내용 이어 붙이기(`check_prompt_lengths` 대조용)."""
@@ -27,7 +25,6 @@ class FakeTok:
 
     def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, **kw):
         return "".join(m["content"] for m in msgs)
-
 
 def tiny_lm(vocab: int = 128, seed: int = 0):
     """CPU 작은 Qwen3(sdpa) — 트리 채점 대조용."""
@@ -38,13 +35,11 @@ def tiny_lm(vocab: int = 128, seed: int = 0):
                       attn_implementation="sdpa")
     return Qwen3ForCausalLM(cfg).eval()
 
-
 def naive_score(model, ctx, tgt) -> float:
     """문맥+대상 한 시퀀스 forward — Σ log p(대상)."""
     with torch.no_grad():
         lp = torch.log_softmax(model(torch.as_tensor([list(ctx) + list(tgt)])).logits[0].float(), -1)
     return sum(lp[len(ctx) + j - 1, t].item() for j, t in enumerate(tgt))
-
 
 def test_tree_score_equals_naive_per_sequence():
     """접두 공유 트리 forward 한 번 = 자리·후보마다 따로 넣은 naive forward(자리 3 × 후보 3, 대상 길이 제각각)."""
@@ -58,7 +53,6 @@ def test_tree_score_equals_naive_per_sequence():
             for t, b, n in blocks]
     assert got == pytest.approx(want, abs=1e-4)
 
-
 def test_tree_inputs_mask_and_padding():
     ids, pos, ok, keep, lab, own = T.tree_inputs([1, 2, 3, 4], [(2, [7, 8, 9], 2)], align=16)
     assert ids.shape[0] == 16 and ids[:7].tolist() == [1, 2, 3, 4, 7, 8, 9]
@@ -67,7 +61,6 @@ def test_tree_inputs_mask_and_padding():
     assert not ok[6, 2:4].any() and ok[6, 4:7].all()                  # 접두[2:] 는 못 본다
     assert keep == [4, 5] and lab == [8, 9] and own == [0, 0]
     assert ok[7:, :7].sum() == 0 and ok[7:, 7:].equal(torch.eye(9, dtype=torch.bool))   # 채움은 자기만
-
 
 def test_worker_env_keys_cover_every_live_knob_and_ray_env_carries_set_vars(monkeypatch):
     """Ray 워커는 드라이버 env 를 상속하지 않는다 — 손잡이를 빼먹으면 팔이 조용히 대조군이 된다(이 저장소에 두 번 있던 사고). SPONT_PFX 만 남은 뒤(0925)의 live 손잡이만 남는다."""
@@ -83,14 +76,12 @@ def test_worker_env_keys_cover_every_live_knob_and_ray_env_carries_set_vars(monk
     monkeypatch.delenv("MC_ZMQ_TAG", raising=False)                  # 0928: 잡마다 다른 vLLM 가중치 소켓 꼬리표
     assert T._ray_env()["MC_ZMQ_TAG"] == f"-mc{os.getpid()}"
 
-
 def test_compute_reward_colocate_fallback_returns_rm_scores_shape():
     """실제 경로에서는 이 오버라이드가 호출되지 않는다(rm_scores 가 agent-loop 에서 먼저 채워진다) — 여기서는 zero-fallback 안전망 자체의 모양만 고정한다."""
     pytest.importorskip("verl")
     MCTrainer = T.build_trainer_cls()
     out = MCTrainer._compute_reward_colocate(object.__new__(MCTrainer), type("B", (), {"batch": {"responses": torch.zeros(3, 5, dtype=torch.long)}})())
     assert out.batch["rm_scores"].shape == (3, 5)
-
 
 def test_ray_init_kwargs_pin_num_cpus_and_timeouts():
     """2026-09-21 사고: num_cpus 미지정 → Ray 가 124코어만큼 워커를 선기동 → sitecustomize 가 워커마다 NFS 에서 torch/verl 을 import → 116개가 등록 타임아웃(60s)에 걸려 죽고 main_task 가 영원히 스케줄되지 않았다. 세 겹의 방어를 코드로 고정한다(중단 rc 75 = 큐가 재시도 안 함)."""
@@ -108,7 +99,6 @@ def test_ray_init_kwargs_pin_num_cpus_and_timeouts():
     assert "export RAY_enable_worker_prestart=0" in txt
     assert "export RAY_prestart_worker_first_driver=0" in txt
 
-
 def test_run_sh_never_selects_bitsandbytes_even_with_slim_paged(tmp_path):
     """2026-09-21 연기시험 실패: 잡 cmd 의 `PAGED=1 SLIM=1` 이 옛 런처 관례대로 8비트 옵티마이저를 골라 `build_optimizer` 에서 `ImportError: bitsandbytes.optim` 으로 죽었다 (verl09 env 에 그 패키지가 없고 env 는 바꿀 수 없다). 손잡이를 없앴음을 고정한다."""
     env = dict(os.environ, SLIM="1", PAGED="1", CKPT_DIR=str(tmp_path / "ckpt"))   # 실제 체크포인트 자리에 mkdir 금지
@@ -118,7 +108,6 @@ def test_run_sh_never_selects_bitsandbytes_even_with_slim_paged(tmp_path):
     assert re.search(r"optim\.optimizer=AdamW\b", cmd)
     # 8비트를 못 쓰므로 메모리는 이 오프로드가 맡는다 — 항상 켜져 있어야 한다.
     assert "actor.fsdp_config.optimizer_offload=true" in cmd
-
 
 def test_check_prompt_lengths_dies_on_overlong(tmp_path, monkeypatch):
     """verl 은 `max_prompt_length` 를 넘는 행을 **조용히 버린다**(overlong 필터) — 학습 풀의 프롬프트가 max 1,891 · p99 1,079 인데 판을 1024 로 두면 가장 어려운 문제만 표본에서 사라진다(0921 측정 오류). 조용한 필터 대신 발사 자리에서 죽어야 한다."""
@@ -141,7 +130,6 @@ def test_check_prompt_lengths_dies_on_overlong(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="PROMPT_VARIANT=plain"):
         T.check_prompt_lengths(FakeTok(), str(f), 99999)
 
-
 def test_fill_verl_defaults_fills_missing_rollout_keys():
     """verl 0.9 는 rollout.disaggregation 같은 키를 raw DictConfig 에서 직접 읽는데 우리 config 는 `defaults:` 없는 단독 yaml 이라 이 키들이 없다(ConfigAttributeError, LLMServerManager.__init__). fill_verl_defaults 가 verl 완전판 기본값으로 채우되 우리 값은 그대로 살아남아야 한다."""
     pytest.importorskip("verl")
@@ -154,7 +142,6 @@ def test_fill_verl_defaults_fills_missing_rollout_keys():
     assert merged.actor_rollout_ref.rollout.name == "vllm"
     assert merged.algorithm.adv_estimator == cfg.algorithm.adv_estimator
 
-
 def test_ref_worker_pickles_by_reference():
     """0924 사고: 함수 안에서 만든 워커 클래스는 cloudpickle 이 값으로 실어 verl 전역(transfer_queue)에서 즉사했다."""
     import ray
@@ -163,10 +150,8 @@ def test_ref_worker_pickles_by_reference():
     cloudpickle.dumps(ray.remote(MCRefWorker).__ray_metadata__.modified_class)
     assert "mc.ref_worker" in str(cloudpickle.dumps(MCRefWorker))[:200]      # 참조(모듈·이름)로 실린다
 
-
 def test_no_gpu_visible_in_tests():
     assert not torch.cuda.is_available()                              # conftest 가 GPU 를 가린다
-
 
 def test_tree_score_per_token_and_topk_and_opsd_report(monkeypatch, capsys):
     """수정 28: per_token 이면 블록마다 대상 토큰별 log p — 합 = 블록 점수, 길이 = 대상 수. 수정 93: topk 면 블록마다 (ids [m,K] int32, log p [m,K]) — 내림차순 · 질량 ≤ 1 · 표집 말이 상위에 있으면 per_token 값과 같다. 보고 줄 = 워커 계기의 비."""
@@ -192,7 +177,6 @@ def test_tree_score_per_token_and_topk_and_opsd_report(monkeypatch, capsys):
     mt = {"actor/opsd/kl_sum": [1.0, 3.0], "actor/opsd/tok": [20.0, 20.0]}
     assert T.opsd_line(3, (3, 40, "route", 2, 1), mt).splitlines()[1] == "[MC][TCTX] step=3 mode=route rows=3 blind_rows=2 doubt_rows=1 tokens=40 kl_mean=0.1000"   # 수정 98
 
-
 def test_run_sh_pfx_lineage_suffixes(tmp_path):
     """resume 안전: 변형마다 계보(체크포인트 자리)가 다르다 · 지운 손잡이는 발사 전에 거부."""
     base = dict(os.environ, PROMPT_VARIANT="plain", LR_SCHED="constant", LABEL="gold", TAG="p1333sw",
@@ -217,7 +201,6 @@ def test_run_sh_pfx_lineage_suffixes(tmp_path):
     assert "actor_rollout_ref.actor.kl_loss_coef=0.05" in sh({**base, "KL_COEF": "0.05"}) and "kl_loss_coef" not in sh(base)
     assert "++data.shuffle=False" in sh({**base, "DATA_SHUFFLE": "False"}) and "data.shuffle" not in sh(base)   # [A151] 순서대로 한 번
 
-
 def test_mc_teacher_path_is_live_and_names_its_lineage(tmp_path, monkeypatch):
     """12-08: MC_TEACHER_PATH (frozen ref/teacher weights only) is accepted again, forwarded to Ray workers, tags the lineage `_tw<md5[:6]>`; unset = old name."""
     from mc import train_hook as H
@@ -238,7 +221,6 @@ def test_run_sh_refuses_resume_with_changed_env(tmp_path):
     bad = run_sh(env, "3")
     assert bad.returncode == 1 and "FATAL" in bad.stderr
 
-
 def test_check_prompt_lengths_takes_pool_prompt_column_per_variant(tmp_path, monkeypatch):
     """pool 이 굽는 `prompt` 컬럼(`build_math_prompt(q, PROMPT_VARIANT)`)을 트레이너 관문이 받는다 — 구운 변형 = 손잡이일 때만 통과. Gemma(plain_user): 첫 메시지가 user(문제+지시) — 그 배치로 구운 행만 통과, system 배치 행은 fail-closed."""
     import inspect
@@ -255,7 +237,6 @@ def test_check_prompt_lengths_takes_pool_prompt_column_per_variant(tmp_path, mon
         with pytest.raises(ValueError):
             T.check_prompt_lengths(FakeTok(), str(tmp_path / f"{bad}.parquet"), 99999)
 
-
 def test_tree_score_respects_sliding_window_layers():
     """Gemma 4: 슬라이딩 층은 위치 거리 < sliding_window 만 본다 — 트리 채점(4D 마스크)이 그 창을 잃으면 일반 forward 와 갈린다(10-30 실측 8.7 nats)."""
     from transformers import Gemma4ForCausalLM, Gemma4TextConfig
@@ -271,7 +252,6 @@ def test_tree_score_respects_sliding_window_layers():
     ref = [lg[t - 1 + j, blk[j]].item() for j in range(1, len(blk))]
     out = T.tree_score(m, ids, [(t, blk, len(blk) - 1)], per_token=True)[0]
     assert max(abs(a - b) for a, b in zip(ref, out)) < 1e-3
-
 
 def test_shard_adam_splits_like_fsdp_and_loses_nothing():
     import torch

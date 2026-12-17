@@ -202,7 +202,7 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
     L = [str(g) if lbl == "gold" else str(x) for g, x in zip(gold, lab)]
     sc = getattr(__import__((m := os.environ["MC_SCORER"].split(":"))[0], fromlist=[m[1]]), m[1]) if os.environ.get("MC_SCORER") else None   # 12-10 code track: MC_SCORER=module:obj (score/first_ok[/batch]) replaces mc.probe.score + the box class
     score = sc.score if sc else score; getattr(sc, "batch", None) and sc.batch(pre, texts, L)   # noqa: E702 — batch = grade all rows at once (score() then reads its cache)
-    a0 = [boxed_answer(p) or "" for p in pre]   # 약속한 첫 답 = 앞부분의 **마지막** 박스(수정 22/23: 앞에 중간 박스 가능, 0925 수리)
+    a0 = [boxed_answer(p) or str(f or "") for p, f in zip(pre, col(nt, "first_answer"))]   # no box (thinking, cut at "answer is N"): the stored first answer · 약속한 첫 답 = 앞부분의 **마지막** 박스(수정 22/23: 앞에 중간 박스 가능, 0925 수리)
     rows: dict[str, list[dict]] = {"": [], "gold_": []}
     for i in range(B):
         for key, ref in (("", L[i]), ("gold_", str(gold[i]))):          # gold_ = 감시 전용

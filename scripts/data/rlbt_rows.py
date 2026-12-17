@@ -7,10 +7,11 @@ intermediate value), the same call a176_data.cut / a171_unify make. mc_pfx_hedge
 -> a107 route -> a117 hedge). Then, as a202_data2820: keep prompt + prefix <= MAXP (9000) tokens, uniform fields (route_blind=True, p_succ=-1, src).
 No sample_weight column: the run uses WKEY=uniform_none -> verl RandomSampler (no replacement, seed = data.seed).
 --cut commit --box_scores B.. : exact recipe rule; B = box_scores.jsonl of the a265_box.sh parts (mc.shift_check --boxes --only_selected on <work>/u1.texts.jsonl, GPU).
+--cut said                 : thinking runs, after the first answer stated inside the thinking block ("answer is N" or a box; said_spans).
 --cut first                : CPU stand-in (every box commit weight 1 -> first box that is not an intermediate value). Used for the partial proof run.
 usage: scripts/data/rlbt_rows.py --pv PV [--plist dapo_asis.parquet] [--gen DIR ..] [--cut first|commit] [--box_scores B] [--partial] [--out mc_pfx_dapoasis_<pv>.parquet]
 --partial: problems without solutions are skipped and the output name gets .partial before .parquet. Run with the verl09 python, CPU only."""
-import argparse, glob, hashlib, json, os, sys
+import argparse, glob, hashlib, json, os, re, sys
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
 from scripts.exp.paths import P
 PV = argparse.ArgumentParser(add_help=False)
@@ -22,8 +23,24 @@ import pandas as pd
 from transformers import AutoTokenizer
 from mc import context as ctx
 from mc import pool as mp
-from mc.grade import first_spans
+from mc.grade import first_spans, think_part
 from mc.shift_check import BOX_CAP
+
+SAID = re.compile(r"(?i)\banswer\s+(?:is|would be|should be|must be)\s*:?\s*")
+
+
+def said_spans(text):
+    """--cut said (thinking runs): the first answer the model states inside the thinking block, as [(answer, start, end)] - "answer is N" or a box, whichever comes first.
+    Suppositions ("if the answer is 23"), questions about the answer and statements without a number are skipped."""
+    th = think_part(text); box = first_spans(text)[:1]
+    for m in SAID.finditer(th, 0, box[0][1] if box else len(th)):
+        before = re.split(r"[.\n?!]", th[max(0, m.start() - 80):m.start()])[-1]
+        v = re.match(r"(?:\*\*|\$+|\\\(|\\\[)?\s*((?:\\[a-zA-Z]+(?:\{[^{}\n]*\})*|[-+*/^=(){}\[\]_√π%:]|\d[\d,]*(?:\.\d+)?|[a-zA-Z](?![a-zA-Z]))+)", th[m.end():m.end() + 80])
+        if v and re.search(r"\d", v[1]) and not re.search(r"(?i)\b(if|suppose|assum\w*|whether|unless|say|not|maybe|perhaps)\b", before):
+            val = v[1].rstrip(",.:=([{"); ans = val.split("=")[-1]
+            return [(ans.strip("[]") if ans.count("[") != ans.count("]") else ans, m.start(), m.end() + v.start(1) + len(val))]
+    return box
+
 
 D = P["work"] + "/"; S = D + "data/std3200/"; MAXP = 9000
 ab = lambda p, root: p if p.startswith("/") else root + p   # noqa: E731
@@ -33,7 +50,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pv", required=True, choices=("plain", "base_boxed"))
     ap.add_argument("--plist", default="dapo_asis.parquet"); ap.add_argument("--gen", nargs="*", default=None)
-    ap.add_argument("--sample", type=int, default=0); ap.add_argument("--cut", choices=("first", "commit"), default="commit")
+    ap.add_argument("--sample", type=int, default=0); ap.add_argument("--cut", choices=("first", "commit", "said"), default="commit")
+    ap.add_argument("--append", default="", help="text put after every first attempt, e.g. $'\\n\\nWait,' for models that stop at their first answer (the teacher never sees it)")
     ap.add_argument("--box_scores", nargs="*", default=[]); ap.add_argument("--partial", action="store_true")
     ap.add_argument("--keep_all", action="store_true")   # 12-12 user: use every problem -> --cut first, no box looks final -> cut at the LAST box; with --maxp 14400 no row is too long
     ap.add_argument("--maxp", type=int, default=MAXP)
@@ -81,6 +99,7 @@ def main():
     if a.texts_only:
         return print(f"[a266-pfx] pv={PV} texts {len(have)} -> {tx} (score: mc.shift_check --boxes --only_selected --pool_texts {tx})")
     tok = AutoTokenizer.from_pretrained(a.model)
+    spans = said_spans if a.cut == "said" else first_spans
     if a.cut == "commit":
         a.box_scores or sys.exit("[a266-pfx] --cut commit needs --box_scores (a266_box.sh parts)")
         bs = work + "box_commit.jsonl"
@@ -92,7 +111,7 @@ def main():
         from mc.probe import intermediate_box; n_fb = 0
         with open(bs, "w") as fh:
             for x in open(tx):
-                r = json.loads(x); sp = first_spans(r["text"])[:BOX_CAP]
+                r = json.loads(x); sp = spans(r["text"])[:BOX_CAP]
                 if not sp:
                     continue
                 offs = tok(r["text"], return_offsets_mapping=True, add_special_tokens=False)["offset_mapping"]
@@ -101,18 +120,18 @@ def main():
                 cut = lambda e: next((y for q, y in offs if q < e <= y), e)   # noqa: E731
                 fh.write(json.dumps({"uid": r["uid"], "problem_idx": r["problem_idx"], "gold": r["gold"], "selected": True, "row": r["problem_idx"],
                                      "boxes": [{"k": k, "cut": cut(e), "answer": a0, "w_ans": None, "commit_weight": 1.0 if pick is None or k == pick else 0.0} for k, (a0, _, e) in enumerate(sp)]}) + "\n")
-    raw = work + "u1_cut.parquet"
+    raw = work + "u1_cut.parquet"; mp.first_spans = spans   # the record builder cuts at the same spans
     rc = mp.main(["--pfx_from", tx, "--commit_scores", bs, "--probe_selection", D + "eval/probe_commit_selection.json",
                   "--val", D + "data/math_val_plain.parquet", "--model_path", a.model, "--out", raw] + (["--no_veto"] if a.keep_all else []))
     assert rc == 0
     cs = json.loads(open(raw.removesuffix(".parquet") + ".summary.json").read())
     df = pd.read_parquet(raw)
-    ext = [dict(e) for e in df["extra_info"]]
+    ext = [dict(e, prefix=e["prefix"] + a.append) for e in df["extra_info"]]
     n_tok = [len(tok.encode(ctx.turn1_prompt(tok, q, PV) + ctx.open_think(e["prefix"]), add_special_tokens=False)) for q, e in zip(df["problem"], ext)]
     p_tok = [len(tok.encode(e["prefix"], add_special_tokens=False)) for e in ext]
     keep = [i for i, n in enumerate(n_tok) if n <= a.maxp]
     for i in keep:
-        ext[i].update(weight=1.0, src=f"dapoasis_{PV}", route_blind=True, p_succ=-1.0, sample=a.sample, cut_rule=a.cut)
+        ext[i].update(weight=1.0, src=f"dapoasis_{PV}", route_blind=True, p_succ=-1.0, sample=a.sample, cut_rule=a.cut + ("+append" if a.append else ""))
     o = df.iloc[keep].copy(); o["extra_info"] = [ext[i] for i in keep]; o = o.reset_index(drop=True)
     # a266: mc.pool joins pool rows by problem text; rows that repeat a text (5 such texts carry two golds) take gold from their own record
     o["gold"] = [str(e["gold"]) for e in o["extra_info"]]; o["reward_model"] = [{"style": "rule", "ground_truth": g} for g in o["gold"]]

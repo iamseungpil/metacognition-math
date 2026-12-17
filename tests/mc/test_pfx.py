@@ -397,7 +397,6 @@ def test_pfx_opsd_original_blind_teacher_window_no_sampled_credit(pfx_env, monke
         with pytest.raises(ValueError, match="PFX_OPSD_K"):
             _pfx_run(monkeypatch, **{"PFX_DISTILL": "0.25", "PFX_OPSD_K": "4", k: v})
 
-
 def test_pfx_break_w_scales_only_right_first_failures(pfx_env, monkeypatch):
     """수정 43 PFX_BREAK_W: 맞은 첫 답을 뒤집어 실패한 행의 결과 adv 만 × w · 틀린 첫 답 행·성공 행은 그대로."""
     a1, _ = _pfx_run(monkeypatch)
@@ -419,7 +418,6 @@ def test_pfx_truncated_continuation_keep_rewards_and_zero_is_removed(pfx_env, mo
     with pytest.raises(ValueError):
         _pfx_run(monkeypatch, PFX_TRUNC="drop")
 
-
 def test_plain_rows_no_teacher_and_prefix_cap(pfx_env, monkeypatch):
     """PFX_MIX plain rows (prefix "") = plain GRPO, no teacher · PFX_CAP=c: a prefix row with ≥ c tokens counts as cut (PFX_TRUNC rule), a plain row of the same length does not (it may use the full width) · PFX_CAP ≥ width is refused (no-op lever)."""
     cases = [("", "7", FILL + r" \boxed{7}"), ("", "7", r" so \boxed{4}"),             # plain: long right · short wrong
@@ -437,7 +435,6 @@ def test_plain_rows_no_teacher_and_prefix_cap(pfx_env, monkeypatch):
     assert tel["pfx_cut_rows"] == 2.0 and max(tlr[0]) == 1.0 and max(tlr[2]) == 0.0      # same length: plain row kept, prefix row cut
     with pytest.raises(ValueError, match="PFX_CAP"):
         _pfx_run(monkeypatch, PFX_CAP=str(len(cases[3][2])), **env)
-
 
 def test_agent_loop_caps_prefix_rows_only(monkeypatch):
     """PFX_CAP: the agent loop passes max_tokens=cap for prefix rows only (vLLM server honours it); the shared dict is not changed."""
@@ -475,3 +472,14 @@ def test_thinking_teacher_and_repetition_stop_at_close_and_only_the_answer_is_gr
     m, ends = _LAST["d"].batch["opsd_mask"], [c[2].find("\x03") for c in cases]
     assert [int(x.nonzero().max()) + 1 for x in m] == [e if e > 0 else len(c[2]) for e, c in zip(ends, cases)]
     assert list(credit) == [3] and credit[3][0] + len(credit[3][1]) == ends[3]
+
+def test_first_answer_without_a_box_comes_from_the_row(pfx_env, monkeypatch):
+    """--cut said (12-17): the first attempt ends at "answer is 7", no box -> right / wrong first answer is read from the stored first_answer."""
+    real = _PfxBatch.__init__
+    def init(self, cases=CASES):
+        real(self, cases)
+        for e, f in zip(self.non_tensor_batch["extra_info"], "3377"):
+            e["first_answer"] = f
+    monkeypatch.setattr(_PfxBatch, "__init__", init); monkeypatch.setattr(sys.modules[__name__], "CASES_U", [("so the answer is 3", "7", FILL + r" \boxed{7}"), ("so the answer is 3", "7", FILL), ("so the answer is 7", "7", FILL + r" \boxed{4}"), ("so the answer is 7", "7", FILL + r" \boxed{7}")])   # noqa: E702
+    _, (_, _, tel) = _pfx_run(monkeypatch)
+    assert tel["pfx_wrong_rows"] == 2 and tel["pfx_right_rows"] == 2 and tel["pfx_fix_rows"] == 1 and tel["pfx_break_right"] == 0.5
