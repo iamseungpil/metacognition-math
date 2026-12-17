@@ -8,7 +8,7 @@ export MC_THINK=1 PROMPT_VARIANT=base_boxed HF_HUB_OFFLINE=1 VLLM_USE_DEEP_GEMM=
 say() { echo "[size] $(date +%T) $*"; }
 [ -s "$D/pool.parquet" ] || $PY - "$RLBT_DATA/dapo_asis.parquet" "$D/pool.parquet" "$N" <<'P'
 import sys, pandas as pd
-p = pd.read_parquet(sys.argv[1])[["uid", "problem", "gold"]].drop_duplicates("uid").sample(int(sys.argv[3]), random_state=17).reset_index(drop=True)
+p = pd.read_parquet(sys.argv[1])[["uid", "problem", "gold"]].drop_duplicates("problem").sample(int(sys.argv[3]), random_state=17).reset_index(drop=True)
 p["pidx"] = range(len(p)); p.to_parquet(sys.argv[2], index=False)
 P
 say "1 first attempts"; $PY scripts/data/first_attempts.py --pv base_boxed --model "$MODEL" --pool "$D/pool.parquet" --out_dir "$D/gen_base_boxed" --shard 0 --nshard 1 --k 1 --max_tokens "$CAP" > "$D/1_gen.log" 2>&1
