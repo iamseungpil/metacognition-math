@@ -108,7 +108,7 @@ def main():
     cs = json.loads(open(raw.removesuffix(".parquet") + ".summary.json").read())
     df = pd.read_parquet(raw)
     ext = [dict(e) for e in df["extra_info"]]
-    n_tok = [len(tok.encode(ctx.turn1_prompt(tok, q, PV) + e["prefix"], add_special_tokens=False)) for q, e in zip(df["problem"], ext)]
+    n_tok = [len(tok.encode(ctx.turn1_prompt(tok, q, PV) + ctx.open_think(e["prefix"]), add_special_tokens=False)) for q, e in zip(df["problem"], ext)]
     p_tok = [len(tok.encode(e["prefix"], add_special_tokens=False)) for e in ext]
     keep = [i for i, n in enumerate(n_tok) if n <= a.maxp]
     for i in keep:

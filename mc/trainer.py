@@ -50,7 +50,7 @@ def check_prompt_lengths(tokenizer, parquet_path: str, max_prompt_length: int) -
     r"""학습 parquet 의 **모든** 1턴 프롬프트가 판 폭 안에 드는지(넘치면 즉사 — RLHFDataset 은 넘치는 행을 **조용히 버려** 어려운 문제만 사라진다, 0921)와 system 프롬프트가 PROMPT_VARIANT 인지 본다. SPONT_PFX 행은 `extra_info.prefix` 토큰까지 센다(`prefix_agent_loop` 과 같은 따로 인코딩)."""
     import pandas as pd
 
-    from mc.context import build_math_prompt, default_variant, turn1_prompt  # noqa: PLC0415
+    from mc.context import build_math_prompt, default_variant, open_think, think_on, turn1_prompt  # noqa: PLC0415
     cap = int(max_prompt_length or 0)
     df = pd.read_parquet(parquet_path)
     # ★프롬프트는 parquet 에 구워져 들어온다 — 손잡이와 갈리면 대조군이 되므로 fail-closed.
@@ -60,7 +60,10 @@ def check_prompt_lengths(tokenizer, parquet_path: str, max_prompt_length: int) -
         raise ValueError(
             f"[MC] PROMPT_VARIANT={vname} 인데 {parquet_path} 의 {bad}/{len(df)} 행 system "
             "프롬프트가 그 변형과 다르다 — 변형은 parquet 빌드 시점에 굽는다(mc/run.sh 머리말).")
-    pre = [str((e or {}).get("prefix") or "") for e in df.get("extra_info", [None] * len(df))]
+    ei = [e or {} for e in df.get("extra_info", [None] * len(df))]
+    if bad := sum(bool(e.get("think")) != think_on() for e in ei if e.get("prefix")):   # 12-17: `think` is written by mc.pool when the first attempts are cut
+        raise ValueError(f"[MC] {bad} rows have first attempts of the other thinking mode (MC_THINK={int(think_on())}) — wrong training file or MC_THINK missing")
+    pre = [open_think(str(e.get("prefix") or "")) for e in ei]
     lens = [len(tokenizer.encode(turn1_prompt(tokenizer, str(q)), add_special_tokens=False)) + (len(tokenizer.encode(p, add_special_tokens=False)) if p else 0) for q, p in zip(df["problem"], pre)]
     srt = sorted(lens)
     stat = {"n": len(lens), "max": max(lens, default=0),
@@ -81,8 +84,9 @@ def prefix_agent_loop_cls():
 
     class PrefixAgentLoop(SingleTurnAgentLoop):
         async def run(self, sampling_params, **kwargs):
-            self.mc_prefix = str((kwargs.get("extra_info") or {}).get("prefix") or "")
+            from mc.context import open_think  # noqa: PLC0415
             from mc.train_hook import knobs  # noqa: PLC0415
+            self.mc_prefix = open_think(str((kwargs.get("extra_info") or {}).get("prefix") or ""))
             cap = knobs()["cap"] if self.mc_prefix else 0   # PFX_CAP (12-06): prefix rows stop at cap tokens, plain rows use the full width
             return await super().run({**sampling_params, "max_tokens": cap} if cap else sampling_params, **kwargs)
 

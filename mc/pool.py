@@ -116,7 +116,7 @@ def pfx_commit_records(texts: list[dict], box_rows: list[dict], thr: float = 0.5
             continue
         opt, gold = parse_options(r["problem"]), str(r["gold"])
         recs.append({"problem_uid": r["uid"], "problem_idx": int(r["problem_idx"]), "rollout": j, "problem": r["problem"],
-                     "pfx_id": f"{r['uid']}:{j}:{k['k']}", "prefix": r["text"][:k["cut"]], "first_answer": k["answer"],
+                     "pfx_id": f"{r['uid']}:{j}:{k['k']}", "prefix": r["text"][:k["cut"]].removeprefix(ctx.THINK_OPEN if ctx.think_on() else ""), "think": ctx.think_on(), "first_answer": k["answer"],
                      "label": gold, "gold": gold, "box_k": k["k"], "commit_weight": k["commit_weight"],
                      "first_wrong": not grade_answer(k["answer"], gold, opt), "choice": opt is not None})
     n_w = sum(r["first_wrong"] for r in recs)
@@ -150,7 +150,7 @@ def build_pfx(a) -> int:
             raise SystemExit(f"[MC][PFX] 학습 앞부분이 {name} 과 {len(bad)} 문제 겹친다 — 분리 위반.")
     pool = pd.read_parquet(a.pfx_from.removesuffix(".texts.jsonl") + ".parquet")
     src = {str(r["problem"]): r for r in pool.to_dict("records")}
-    keys = ("pfx_id", "problem_uid", "problem_idx", "prefix", "first_answer", "label", "first_wrong", "gold", "weight", "box_k", "commit_weight")
+    keys = ("pfx_id", "problem_uid", "problem_idx", "prefix", "think", "first_answer", "label", "first_wrong", "gold", "weight", "box_k", "commit_weight")
     pd.DataFrame([{**src[r["problem"]], "extra_info": {**src[r["problem"]]["extra_info"],
                                                        **{k: r[k] for k in keys}}}
                   for r in recs]).to_parquet(a.out, index=False)
@@ -160,8 +160,8 @@ def build_pfx(a) -> int:
     summ["prompt_tokens"] = check_prompt_lengths(tok, a.out, 0)          # 앞부분 포함 → MAX_PROMPT
     enc = lambda x: tok.encode(x, add_special_tokens=False)  # noqa: E731
     summ["n_prefix_token_split_mismatch"] = sum(       # 에이전트 루프(템플릿 ids + 앞부분 ids) ≡ 이어 붙인 문자열
-        enc(ctx.turn1_prompt(tok, r["problem"], ctx.head_variant())) + enc(r["prefix"])
-        != enc(ctx.turn1_prompt(tok, r["problem"], ctx.head_variant()) + r["prefix"]) for r in recs)
+        enc(ctx.turn1_prompt(tok, r["problem"], ctx.head_variant())) + enc(ctx.open_think(r["prefix"]))
+        != enc(ctx.turn1_prompt(tok, r["problem"], ctx.head_variant()) + ctx.open_think(r["prefix"])) for r in recs)
     Path(a.out).with_suffix(".summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=2))
     print(f"[MC][PFX] {summ}", flush=True)
     return 0

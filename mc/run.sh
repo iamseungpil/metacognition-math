@@ -136,7 +136,7 @@ TRAIN_CMD=(python -u -m mc.trainer
   "data.val_files=${DATA_VAL}"
   "++data.seed=${SEED}"
   ${DATA_SHUFFLE:+"++data.shuffle=${DATA_SHUFFLE}"}   # [A151] False = 사전 섞은 parquet 을 순서대로 한 번(verl SequentialSampler)
-  "++data.apply_chat_template_kwargs.enable_thinking=$([ "${MC_THINK:-0}" = 1 ] || [ "${PROMPT_VARIANT}" = base_boxed ] && echo true || echo false)"
+  "++data.apply_chat_template_kwargs.enable_thinking=$([ "${MC_THINK:-0}" = 1 ] && echo true || echo false)"
   "data.train_batch_size=${TRAIN_BATCH:-32}"
   "data.max_prompt_length=${MAX_PROMPT}"
   "data.max_response_length=${MAX_RESP}"

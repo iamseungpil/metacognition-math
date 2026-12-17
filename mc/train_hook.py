@@ -14,7 +14,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mc.grade import boxed_answer, boxed_spans, grade_answer
+from mc import context as ctx
+from mc.grade import boxed_answer, boxed_spans, first_spans, grade_answer
 from mc.shift_check import _enc
 
 # ── 팔 명세 ──────────────────────────────────────────────────────────────────
@@ -196,6 +197,8 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
     n_tok = [int(data.batch["attention_mask"][i, plen:].sum()) for i in range(B)]
     texts = decode_active(tok, data)
     pre, lab, pu, gold = (col(nt, k) for k in ("prefix", "label", "problem_uid", "gold"))
+    pre = [ctx.open_think(p or "") for p in pre]
+    n_think = [ctx.think_len(tok, data.batch["responses"][i, :n].tolist()) for i, n in enumerate(n_tok)]   # = n_tok when thinking is off
     L = [str(g) if lbl == "gold" else str(x) for g, x in zip(gold, lab)]
     sc = getattr(__import__((m := os.environ["MC_SCORER"].split(":"))[0], fromlist=[m[1]]), m[1]) if os.environ.get("MC_SCORER") else None   # 12-10 code track: MC_SCORER=module:obj (score/first_ok[/batch]) replaces mc.probe.score + the box class
     score = sc.score if sc else score; getattr(sc, "batch", None) and sc.batch(pre, texts, L)   # noqa: E702 — batch = grade all rows at once (score() then reads its cache)
@@ -226,7 +229,7 @@ def pfx_rewards(data, tok, trainer, step, spec) -> tuple[list, dict, dict]:
                 tel[f"{key}pfx_{name}"] = (sum(per.values()) / len(per)) if per else float("nan")
     credit: dict = {}
     if (c := kn["rep"]) > 0:        # 수정 43 쓸데없는 반복 확인에만 작은 벌(가산)
-        tel.update(pfx_rep(loop_points(tok, data, texts, n_tok), n_tok, c, credit, drop))
+        tel.update(pfx_rep(loop_points(tok, data, texts, n_think), n_think, c, credit, drop))
     beta, K, tc = kn["beta"], kn["K"], kn["tc"]
     sd, heads, rb = teacher_heads(tok, data, nt, rows[""], n_tok, pre, gold, trainer, step, tc, kn["note"]) if tc else (ds_rows(rows[""], n_tok, drop, ("wrong",)) if beta > 0 else [], None, {})   # 원판: 학생 틀린 첫 답 행(수정 97)
     lam = teacher_lam(step, kn["dec"])   # 11-16 선형 감쇠 — 0 이면 선생님 전방 계산도 생략
@@ -293,7 +296,6 @@ def _log(step, spec: dict, lbl, tel: dict) -> None:
 
 def fork_head(tok, problem: str, prefix: str) -> list[int]:
     """선생님 문맥 ids = 문제 프롬프트 + 약속 앞부분 — 눈 가린 나·선생님 문맥 모드·분석 스크립트 공용. `MC_THINK=1`(11-06): 학생 앞부분은 "<think>\\n…" 으로 열리므로 그 여는 말이 없는 머리(눈 가린 "")에 붙여 같은 모드로 읽힌다."""
-    from mc import context as ctx  # noqa: PLC0415
     if ctx.think_on() and not prefix.startswith("<think>"):
         prefix = ctx.THINK_OPEN + prefix
     return _enc(tok, ctx.turn1_prompt(tok, problem, ctx.head_variant())) + tok.encode(prefix, add_special_tokens=False)
@@ -365,12 +367,11 @@ def ds_span(tok, texts, data, n_tok, i) -> tuple[int, int]:
 
 def blind_scores(trainer, tok, data, nt, pre, texts, idx, n_tok, heads: dict | None = None, topk: int = 0) -> tuple[dict, set]:
     r"""눈 가린 나(수정 51) 채점 — 행 i → (j0, j1, log π_ref(y_t | 문제 + FACT_TMPL(X)) 말 목록; 수정 74 policy 는 11-19 삭제), X = 앞부분의 답. `heads`(수정 98) = 행 → (선생님 문맥 ids, 창 시작 k, 읽기 시작 r0)(기본 머리 대신; 그 행은 y[r0:] 를 읽고 창은 [k, n)). `topk`(수정 93) > 0 이면 목록 대신 (ids[m, K] int, log p[m, K]) — 트리 시작(응답 말 n−m)부터. 둘째 값 = 요청한 행(oom 계기)."""
-    from mc import context as ctx  # noqa: PLC0415
     from mc.trainer import col, ref_tree_score  # noqa: PLC0415
     probs, spans, trees = col(nt, "problem"), [], []
     for i in idx:
         h, k, r0 = heads[i] if heads else (None, 0, 0)
-        j0, j1 = (k, n_tok[i]) if h else ds_span(tok, texts, data, n_tok, i)
+        j0, j1 = (k, ctx.think_len(tok, data.batch["responses"][i, :n_tok[i]].tolist())) if h else ds_span(tok, texts, data, n_tok, i)
         if j1 - j0 >= 1:
             spans.append((i, j0, j1))
             trees.append(tree(h or fork_head(tok, probs[i] + ctx.FACT_TMPL.format(answer=boxed_answer(pre[i]) or ""), ""), [int(x) for x in data.batch["responses"][i, :n_tok[i]]][r0:]))
@@ -426,7 +427,7 @@ REP_CAP = 0.1  #: 수정 43 — 반복 벌 총량 ≤ 결과 adv 대비 몫(`tra
 def loop_char(text: str) -> int | None:
     """같은 답(동치) 박스가 연속 LOOP_RUN 번째로 닫힌 글자 뒤(없으면 None) — 그 뒤 말 = 쓸데없는 반복 확인."""
     run, prev = 0, None
-    for a, _, e in boxed_spans(text):
+    for a, _, e in first_spans(text):   # thinking: boxes before </think> only
         run = run + 1 if prev is not None and same_ans(a, prev) else 1
         if run >= LOOP_RUN:
             return e

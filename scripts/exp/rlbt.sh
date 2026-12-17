@@ -84,11 +84,11 @@ fi
 # ── stage B ──
 mkdir -p "$CKB"
 if [ -n "$FR" ] && [ ! -e "$CKB/TRAIN_DONE" ] && ! ls -d "$CKB"/global_step_* >/dev/null 2>&1; then   # FROM: kept model (no optimizer, no data.pt) as step FN
-  S=$KP/$FR/actor; [ -s "$S/model_world_size_1_rank_0.pt" ] || { echo "[rlbt] no kept model: $S" >&2; exit 3; }
+  S=$KP/$FR/actor; ls "$S"/model_world_size_*_rank_0.pt >/dev/null 2>&1 || { echo "[rlbt] no kept model: $S" >&2; exit 3; }
   mkdir -p "$CKB/global_step_$FN" && cp -al "$S" "$CKB/global_step_$FN/" && echo "$FN" > "$CKB/latest_checkpointed_iteration.txt" && echo "[rlbt] $KP/$FR → $LB (hard link, model only)"
 elif [ ! -e "$CKB/TRAIN_DONE" ] && ! ls -d "$CKB"/global_step_* >/dev/null 2>&1; then   # new lineage = A's step 10 (actor + optimizer + data.pt) hard-linked; same data -> sampler state continues
   S=$CKA/global_step_10
-  [ -s "$S/actor/model_world_size_1_rank_0.pt" ] && [ -s "$S/data.pt" ] || { echo "[rlbt] no start checkpoint: $S" >&2; exit 3; }
+  ls "$S"/actor/model_world_size_*_rank_0.pt >/dev/null 2>&1 && [ -s "$S/data.pt" ] || { echo "[rlbt] no start checkpoint: $S" >&2; exit 3; }
   cp -al "$S" "$CKB/global_step_10" && echo 10 > "$CKB/latest_checkpointed_iteration.txt"
   cp -n "$CKA/FIRST_REF_PFX.json" "$CKB/" 2>/dev/null || true
   echo "[rlbt] $LA/global_step_10 → $LB (hard link incl. data.pt)"
@@ -104,7 +104,7 @@ kt() { local c; for c in $(pgrep -P "$1"); do kt "$c"; done; kill -TERM "$1" 2>/
     done < <(sed 's/\x1b\[[0-9;]*m//g' "$LOGF" 2>/dev/null | sed -nE 's/.*\[MC\]\[PFX\] step=([0-9]+) .*cut=([0-9]+).*/\1 \2/p')
   done ) & WTC=$!
 echo "[rlbt] stage B lineage $LB"
-[ -z "$FR" ] || [ "$(cat "$CKB/latest_checkpointed_iteration.txt" 2>/dev/null)" != "$FN" ] || [ -e "$CKB/global_step_$FN/actor/optim_world_size_1_rank_0.pt" ] || CL='[model]'   # only the first resume skips optimizer/extra
+[ -z "$FR" ] || [ "$(cat "$CKB/latest_checkpointed_iteration.txt" 2>/dev/null)" != "$FN" ] || ls "$CKB/global_step_$FN/actor"/optim_world_size_*_rank_0.pt >/dev/null 2>&1 || CL='[model]'   # only the first resume skips optimizer/extra
 RC=0; train dapoH${VTAG}d_r${RL}b${TB} $LS "$CB" "$CKB" || RC=$?
 if [ -e "$STOPF" ]; then kill $KPB 2>/dev/null; exit 75; fi; [ $RC = 0 ] || exit $RC
 for i in $(seq 40); do kill -0 $KPB 2>/dev/null || break; sleep 15; done; kill $KPB $WTC 2>/dev/null || true; echo "[rlbt] $VNAME s$SD → $LA + $LB done (keep: $KP)"

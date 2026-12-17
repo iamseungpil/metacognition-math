@@ -453,3 +453,25 @@ def test_agent_loop_caps_prefix_rows_only(monkeypatch):
     for pre in ("x \\boxed{3}", ""):
         asyncio.run(agent.run(sp, extra_info={"prefix": pre}))
     assert seen == [{"temperature": 1.0, "max_tokens": 300}, {"temperature": 1.0}] and sp == {"temperature": 1.0}
+
+class _ThinkTok(_Tok):   # "</think>" is ONE token (id 3), as in the Qwen3 tokenizer
+    def decode(self, ids, skip_special_tokens=False):
+        return super().decode(ids).replace("\x03", "</think>")
+    def convert_tokens_to_ids(self, t):
+        return {"</think>": 3}[t]
+
+def test_thinking_teacher_and_repetition_stop_at_close_and_only_the_answer_is_graded(pfx_env, monkeypatch):
+    """MC_THINK=1 (12-17): stored first attempt has no "<think>" · teacher window and repetition penalty end before </think> · reward = the answer after </think> (not closed = 0)."""
+    from mc import trainer as T
+    three = r" \boxed{3}" * 3
+    cases = [(r"x \boxed{3}", "7", FILL + r" \boxed{7}" + "\x03 so " + r"\boxed{7}"), (r"x \boxed{3}", "7", FILL + r" \boxed{7}"),
+             (r"y \boxed{7}", "7", FILL + r" \boxed{7}" + "\x03 so " + r"\boxed{4}"), (r"y \boxed{7}", "7", FILL + three + " z\x03 so " + r"\boxed{7}")]
+    log = []
+    monkeypatch.setenv("MC_THINK", "1"); monkeypatch.setattr(sys.modules[__name__], "_Tok", _ThinkTok)   # noqa: E702
+    _opsd_batch(monkeypatch, cases, ["a", "a", "b", "b"]); monkeypatch.setattr(T, "ref_tree_score", _teacher_fake(log))   # noqa: E702
+    _, (_, credit, tel) = _pfx_run(monkeypatch, LABEL="gold", PFX_DISTILL="0.5", PFX_OPSD_K="4", PFX_TEACHER_CTX="blind", PFX_REP="0.25")
+    assert tel["r_last_all"] == [1.0, 0.0, 0.0, 1.0] and tel["pfx_fix_rows"] == 1 and tel["pfx_break_right"] == 0.5
+    assert all(h.endswith("<think>\n") and "boxed{3}" not in h for h, _ in log) and len(log) == 4
+    m, ends = _LAST["d"].batch["opsd_mask"], [c[2].find("\x03") for c in cases]
+    assert [int(x.nonzero().max()) + 1 for x in m] == [e if e > 0 else len(c[2]) for e, c in zip(ends, cases)]
+    assert list(credit) == [3] and credit[3][0] + len(credit[3][1]) == ends[3]

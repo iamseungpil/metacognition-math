@@ -85,10 +85,10 @@ def select(prefixes: list[dict], n_wrong: int, n_right: int, seed: int) -> list[
 
 def score(prefix: str, cont: str, gold: str) -> dict:
     """앞부분의 **마지막** 박스(= 약속한 첫 답 A0; 수정 22 앞부분은 그 앞에 중간 박스가 있을 수 있다) 뒤 이어쓰기에 박스가 있으면 다시 열었다, 그 마지막 답이 A0 와 loose 동치가 아니면 바꿨다(앞부분 박스 1개면 `revision_zone(full)` 과 같다). meta = 앞 200자 메타 말투, format = 되짚음 ∧ 메타 말 없음, committed = 첫 박스가 약속한 답(글자 규칙 — 측정 전용)."""
-    full, cb = prefix + cont, boxed_spans(cont)
+    full, cb = prefix + cont, boxed_spans(cont)   # thinking: prefix starts with "<think>" (`context.open_think`)
     ok, meta = bool(grade_answer(boxed_answer(answer_part(full)) or "", gold)), bool(META_RE.search(cont[:META_CHARS]))
-    z = bool(cb)
-    return {"reopen": z, "revised": z and not answers_equivalent_loose(boxed_answer(prefix) or "", cb[-1][0]),
+    z = bool(first_spans(cont))   # thinking: a box before </think>; the final answer is not a re-opened first attempt
+    return {"reopen": z, "revised": bool(cb) and not answers_equivalent_loose(boxed_answer(prefix) or "", cb[-1][0]),
             "final_correct": ok, "broke": not ok, "meta": meta, "format": z and not meta,
             **{f"m_{k}": bool(r.search(cont[:CAT_CHARS])) for k, r in META_CATS.items()},
             "committed": bool(committed_first_box(full))}
@@ -164,6 +164,7 @@ def main(argv=None) -> int:
     (out := Path(a.out_dir)).mkdir(parents=True, exist_ok=True)
     sel = (json.loads(Path(a.selection).read_text()) if a.selection else select(
         [json.loads(x) for x in open(a.prefixes) if x.strip()], a.n_wrong, a.n_right, a.seed))
+    sel = [{**r, "prefix": ctx.open_think(r["prefix"])} for r in sel]
     (out / "selection.json").write_text(json.dumps(sel, ensure_ascii=False))
     model = merged_model(a.model_path)
     llm, tok = build_engine(model, max_tokens=a.max_tokens + PREFIX_BUDGET, gpu_util=a.gpu_util,

@@ -86,11 +86,22 @@ def think_on() -> bool:
     return v == "1"
 
 
+def open_think(prefix: str) -> str:
+    """The stored first attempt as the student reads it. Thinking runs store it WITHOUT the "<think>" mark (only what the model thought, 12-17); the mark is put back here, the one place, so the tokens equal the model's own text."""
+    return THINK_OPEN + prefix if prefix and think_on() and not prefix.startswith("<think>") else prefix
+
+
+def think_len(tok, y: list[int]) -> int:
+    """Number of continuation tokens before "</think>" (all of them when it is absent or thinking is off): the teacher and the repetition penalty stop there, the answer after it gets the reward only."""
+    e = tok.convert_tokens_to_ids("</think>") if think_on() else None
+    return y.index(e) if e in y else len(y)
+
+
 def render_chat_messages(tok, msgs: list[dict]) -> str:
     """`enable_thinking=think_on()` 를 시도하고 템플릿이 그 kwarg 를 모르면 없이 재시도한다."""
     try:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
-                                       enable_thinking=think_on() or default_variant() == "base_boxed")
+                                       enable_thinking=think_on())
     except TypeError:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
