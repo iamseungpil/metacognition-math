@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a185_fork.py (2026-11-09); only path lines differ (tests/check_copies.py).
 r"""a185 (11-07, item 1): fork probability shift - right after the first \boxed answer, where does each model put its next-token mass?
 Texts = the base model's test solutions (eval/rl_base_{aime24,aime25,hmmt25}/texts.jsonl), ALL that have a first \boxed (same text for every model).
 Ids (a132 rendering): head = turn1_prompt(problem, "plain"); a0 = end of the first \boxed{..}; full = tok(head + text[:a0]);
@@ -63,11 +62,11 @@ def restate_ids(tok, x):
 
 def build_rows(tok, k, limit=0):
     end = tok.convert_tokens_to_ids("<|im_end|>"); rows, cnt = [], dict(texts=0, no_box=0)
-    for a in A.answers("rl_base"):
+    for a in A.answers(A.BASE_RUN):
         cnt["texts"] += 1; sp = boxed_spans(a["text"])
         if not sp:
             cnt["no_box"] += 1; continue
-        a0 = sp[0][2]; head = A.turn1_prompt(tok, a["problem"], "plain")
+        a0 = sp[0][2]; head = A.turn1_prompt(tok, a["problem"], A.variant(A.BASE_RUN))
         hid = tok(head, add_special_tokens=False)["input_ids"]
         full = tok(head + a["text"][:a0], add_special_tokens=False)["input_ids"]
         assert full[:len(hid)] == hid

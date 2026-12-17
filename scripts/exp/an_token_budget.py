@@ -15,7 +15,7 @@ import argparse, bisect, json, os, statistics as st, sys, time
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from mc.grade import boxed_spans, grade_math  # noqa: E402
+from mc.grade import answer_part, boxed_spans, grade_math  # noqa: E402
 
 EV = __import__("os").environ.get("RLBT_EVAL") or "/hdd_data/seungpil/scratch/eval"
 SETS = ["aime24", "aime25", "aime26", "hmmt25", "hmmt26"]
@@ -32,7 +32,7 @@ def one(arg):
         TOK = Tokenizer.from_file(tokf)
     t, gold = str(r.get("text") or ""), str(r.get("gold") or "")
     ends = [e for _, e in TOK.encode(t, add_special_tokens=False).offsets]
-    n, sp, memo = len(ends), boxed_spans(t), {}
+    n, sp, memo, ans = len(ends), boxed_spans(t), {}, len(t) - len(answer_part(t))   # ans: thinking runs are graded only after </think>
 
     def ok(c):
         if c not in memo:
@@ -42,7 +42,7 @@ def one(arg):
     acc = {}
     for b in BUDGETS:
         cut = len(t) if n <= b else ends[b - 1]
-        s = [c for c, _, e in sp if e <= cut]
+        s = [c for c, b0, e in sp if b0 >= ans and e <= cut]
         acc[b] = int(ok(s[-1])) if s else 0
     return {"n": n, "n_rec": int(r.get("n_tok") or 0), "acc": acc, "nbox": len(sp), "ndist": len({c for c, _, _ in sp}),
             "first_tok": bisect.bisect_right(ends, sp[0][2]) if sp else None, "first_ok": int(ok(sp[0][0])) if sp else 0}

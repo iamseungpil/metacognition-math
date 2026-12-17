@@ -1,11 +1,10 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a139_behaviour.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a139: behaviour analysis of existing eval outputs (CPU only). Writes data_behaviour_1030.json."""
 import os as _os
 _ROOT, _REPO = _os.environ["RLBT_ROOT"], _os.environ["RLBT_REPO"]   # source paper_rlbt/env.sh first (paths: configs/paths.yaml)
 import sys, json, re, os, random, collections
 sys.path.insert(0, os.environ.get("RLBT_REPO", _REPO))
 import numpy as np
-from mc.grade import grade_answer, boxed_spans, boxed_answer, revision_zone
+from mc.grade import answer_part, grade_answer, boxed_spans, boxed_answer, revision_zone
 
 E = (_ROOT + "/scratch/eval")
 BENCH = ["aime24", "aime25", "hmmt25"]
@@ -49,7 +48,7 @@ def analyse_rows(rows):
     w2r = r2w = rev = multi = 0; nobox = 0; mism = 0
     for r in rows:
         t = r["text"]; g = str(r["gold"]); sp = boxed_spans(t); nb.append(len(sp))
-        la = sp[-1][0] if sp else None; fa = sp[0][0] if sp else None
+        la = boxed_answer(answer_part(t)); fa = sp[0][0] if sp else None
         if (la or "") != str(r.get("final_answer") or ""): mism += 1
         f_ok = ok(la, g); s_ok = ok(fa, g); fin.append(f_ok); fst.append(s_ok)
         if not sp: nobox += 1
@@ -85,14 +84,14 @@ def per_problem(rows, key="acc"):
     d = collections.defaultdict(list)
     for r in rows:
         g = str(r["gold"]); sp = boxed_spans(r["text"])
-        a = (sp[-1][0] if sp else None) if key == "acc" else (sp[0][0] if sp else None)
+        a = boxed_answer(answer_part(r["text"])) if key == "acc" else (sp[0][0] if sp else None)
         d[r["pid"]].append(ok(a, g))
     return d
 
 def maj_curve(rows, reps=1000):
     byp = collections.defaultdict(list)
     for r in rows:
-        sp = boxed_spans(r["text"]); byp[r["pid"]].append((canon(sp[-1][0]) if sp else "", sp[-1][0] if sp else "", str(r["gold"])))
+        la = boxed_answer(answer_part(r["text"])) or ""; byp[r["pid"]].append((canon(la) if la else "", la, str(r["gold"])))
     out = {}
     mt = float(np.mean([r["n_tok"] for r in rows]))
     for k in KS:

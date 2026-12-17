@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a146_lencontrol.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a146 (11-01): length control. Accuracy as a function of tokens, within one run (difficulty is held fixed).
 For a token cap L, a row is scored with the last \\boxed answer that ends before token L (no box before L = wrong); tokens used = min(n_tok, L).
 Box token position = (character position / text length) x n_tok (texts carry no per-token offsets, so this is an estimate).
@@ -12,7 +11,7 @@ _ROOT, _REPO = _os.environ["RLBT_ROOT"], _os.environ["RLBT_REPO"]   # source pap
 import sys, json, os, bisect
 sys.path.insert(0, os.environ.get("RLBT_REPO", _REPO))
 import numpy as np
-from mc.grade import grade_answer, boxed_spans
+from mc.grade import answer_part, grade_answer, boxed_spans
 
 E = (_ROOT + "/scratch/eval")
 BENCH = ["aime24", "aime25", "hmmt25"]
@@ -43,7 +42,7 @@ def load(run):
         for ln in open(p):
             r = json.loads(ln)
             t, g, n = r["text"], str(r["gold"]), r["n_tok"]
-            boxes = [(s[2] / max(len(t), 1) * n, ok(s[0], g)) for s in boxed_spans(t)]   # s = (answer, start, end)
+            boxes = [(s[2] / max(len(t), 1) * n, ok(s[0], g)) for s in boxed_spans(t) if s[1] >= len(t) - len(answer_part(t))]   # s = (answer, start, end)
             P.setdefault(f"{b}:{r['problem_id']}", []).append((n, boxes))
     return P
 
@@ -62,7 +61,7 @@ def load_forced(run=CTRL):
                 ws.append(i); i = t.find(WAIT, i + 1)
             n1 = r.get("n_tok_first", n)
             ptok = [n1 + (c - ws[0]) / max(len(t) - ws[0], 1) * (n - n1) for c in ws]
-            boxes = [(s[2], ok(s[0], g)) for s in boxed_spans(t)]          # char end of box, correct
+            boxes = [(s[2], ok(s[0], g)) for s in boxed_spans(t) if s[1] >= len(t) - len(answer_part(t))]   # char end of box, correct
             P.setdefault(f"{b}:{r['problem_id']}", []).append((n, n1, ws, ptok, boxes))
     return P
 

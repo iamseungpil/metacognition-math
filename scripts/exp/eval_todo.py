@@ -1,6 +1,7 @@
 """Write the list of evaluations that are still missing, for scripts/slurm/node.sh eval:LIST.
-usage: eval_todo.py OUT.tsv [--samples 4|16] [--sets aime24,...] [--steps 20,60,...] [--models SUBSTRING,...]
-Models: every downloaded or trained model (merged folders, kept RLBT steps, control checkpoints). Done = a summary.json in <eval> or in <keep>/reference_eval.
+usage: eval_todo.py OUT.tsv [--texts] [--think] [--samples 4|16] [--sets aime24,...] [--steps 20,60,...] [--models SUBSTRING,...]
+Models: every downloaded or trained model (merged folders, kept RLBT steps, control checkpoints). Done = a summary.json in <eval> or in <keep>/reference_eval;
+--texts = the answers must be there too (needed by every analysis; the downloaded results hold accuracies only). --think = thinking runs (folder tag t).
 Order: step 200 first, then 100, 60, 20, then the other steps. Lines: NAME MODEL_DIR SAMPLES SET."""
 import argparse
 import re
@@ -38,9 +39,10 @@ def main() -> None:
     ap.add_argument("--sets", default=SETS)
     ap.add_argument("--steps", default="")
     ap.add_argument("--models", default="")
+    ap.add_argument("--texts", action="store_true"); ap.add_argument("--think", action="store_true")   # noqa: E702
     a = ap.parse_args()
     steps, names = {int(s) for s in a.steps.split(",") if s}, [s for s in a.models.split(",") if s]
-    tag = ("f" if a.samples == 16 else "f%d" % a.samples) + "bb"
+    tag = ("f" if a.samples == 16 else "f%d" % a.samples) + "bb" + "t" * a.think
     step = lambda n: int(re.search(r"_step(\d+)$", n)[1])   # noqa: E731
     first = {200: 0, 100: 1, 60: 2, 20: 3}
     lines = []
@@ -48,7 +50,7 @@ def main() -> None:
         if (steps and step(n) not in steps) or (names and not any(s in n for s in names)):
             continue
         for s in a.sets.split(","):
-            if not any((r / f"{tag}_{n}_{s}" / "summary.json").exists() for r in (Path(P["eval"]), Path(P["keep"]) / "reference_eval")):
+            if not any(all((r / f"{tag}_{n}_{s}" / f).exists() for f in ["summary.json"] + ["texts.jsonl"] * a.texts) for r in (Path(P["eval"]), Path(P["keep"]) / "reference_eval")):
                 lines.append(f"{n} {d} {a.samples} {s}")
     Path(a.out).write_text("".join(x + "\n" for x in lines))
     print(f"{len(lines)} evaluations, {len({x.split()[0] for x in lines})} models -> {a.out}")

@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /tmp/claude-1000/-home-ubuntu-seungpil-metacognition-math/b0994816-6b22-4091-9863-f9b0fe4225e3/scratchpad/pair2.py (2026-11-09); only path lines differ (tests/check_copies.py).
 # paired bootstrap with the canonical grader (mc.eval._acc = grade_math on full text), as in summary.json
 import os as _os
 _ROOT, _REPO = _os.environ["RLBT_ROOT"], _os.environ["RLBT_REPO"]   # source paper_rlbt/env.sh first (paths: configs/paths.yaml)
@@ -13,7 +12,7 @@ def per(run):
     for b in ['aime24','aime25','hmmt25']:
         p=f'{E}/{run}_{b}/texts.jsonl'
         rows=[json.loads(l) for l in open(p)]
-        with ProcessPoolExecutor(32) as ex: fl=list(ex.map(_acc,rows,chunksize=16))
+        with ProcessPoolExecutor(int(os.environ.get("RLBT_CPU", 2))) as ex: fl=list(ex.map(_acc,rows,chunksize=16))
         d=defaultdict(list)
         for r,f in zip(rows,fl): d[r['problem_id']].append(f)
         for k,v in d.items(): out[(b,k)]=sum(v)/len(v)
@@ -23,9 +22,11 @@ def P(r):
     if r not in C: C[r]=per(r)
     return C[r]
 def cmp(pairs,n=4000):
-    diffs=[]
+    by=defaultdict(list)   # one value per problem: the same problem at two steps is not two independent problems
     for a,b in pairs:
-        A,B=P(a),P(b); diffs+=[A[k]-B[k] for k in sorted(set(A)&set(B))]
+        A,B=P(a),P(b)
+        for k in sorted(set(A)&set(B)): by[k].append(A[k]-B[k])
+    diffs=[sum(v)/len(v) for v in by.values()]
     m=sum(diffs)/len(diffs); rnd=random.Random(0)
     bs=sorted(sum(diffs[rnd.randrange(len(diffs))] for _ in diffs)/len(diffs) for _ in range(n))
     return f'{100*m:+.1f} [{100*bs[int(.025*n)]:+.1f}, {100*bs[int(.975*n)]:+.1f}] n={len(diffs)}'

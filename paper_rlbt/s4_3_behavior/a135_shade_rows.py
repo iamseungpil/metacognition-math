@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a135_shade_rows.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a135 (10-29, HF forward, few rows): per-token data for the shading page - where does the blind teacher push, did training follow,
 and does the trained model still lean on the first attempt?
 Rows = rl_base test answers with >= 2 \\boxed: first wrong -> fixed ("fix"), first right -> kept ("keep", window >= MINW tokens).
@@ -32,13 +31,13 @@ def pick(tok, n, win):
     if PIDS:   # first base answer of each pid whose first box is wrong and that boxes again (the shown "before training" solution)
         out = []
         for pid in PIDS:
-            for a in P.answers("rl_base"):
+            for a in P.answers(P.BASE_RUN):
                 z = revision_zone(a["text"]) if a["pid"] == pid else None
                 if z and not grade_answer(z["first_answer"], a["gold"]):
                     out.append(dict(a, kind="example", X=z["first_answer"], Y=z["last_answer"])); break
         return out
     keep, seen = {"fix": [], "keep": []}, set()
-    for a in P.answers("rl_base"):
+    for a in P.answers(P.BASE_RUN):
         z = revision_zone(a["text"])
         if not z or a["pid"] in seen or len(a["text"]) > 12000:
             continue
@@ -65,7 +64,7 @@ def own_answer(pid):
 
 def build(tok, problem, text, win):
     sp = boxed_spans(text); a0 = sp[0][2]
-    head = turn1_prompt(tok, problem, "plain")
+    head = turn1_prompt(tok, problem, P.variant(P.BASE_RUN))
     enc = tok(text[a0:], add_special_tokens=False, return_offsets_mapping=True)
     return dict(full=tok(head + text[:a0], add_special_tokens=False)["input_ids"], blind=tok(head, add_special_tokens=False)["input_ids"],
                 cont=enc["input_ids"][:win], offs=enc["offset_mapping"][:win], wtext=text[a0:], first=text[:sp[0][1]])

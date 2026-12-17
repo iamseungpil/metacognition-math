@@ -5,7 +5,7 @@
 # 출력 eval/f_bforce_base_<aime24|aime25|hmmt25> (SMOKE=1 → f_bforce_smoke_*). 환경은 a117 과 같다(verl09).
 set -euo pipefail
 cd "$RLBT_REPO"
-export PROMPT_VARIANT=plain HF_HOME=$RLBT_SCRATCH/hf_home HF_DATASETS_OFFLINE=1 VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=$RLBT_TMP
+export PROMPT_VARIANT=${PROMPT_VARIANT:-base_boxed} HF_HOME=$RLBT_SCRATCH/hf_home HF_DATASETS_OFFLINE=1 VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=$RLBT_TMP
 PY=$RLBT_ENV_VERL09/bin/python
 df -h / | tail -1
 exec $PY $RLBT_S42/a136_budget_force.py "$@"

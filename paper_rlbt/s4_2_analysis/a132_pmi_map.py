@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a132_pmi_map.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a132 (10-29, HF forward): where does the run model flatten its distribution - at tokens that lean on the first attempt?
 Rows = the run's test answers (eval/<run>_<aime24|aime25|hmmt25>/texts.jsonl), <= PER per problem, with a first \\boxed and a window >= 50 tokens.
 Window = text after the first \\boxed up to the last \\boxed (or 2,048 tokens). Two contexts built with turn1_prompt, SAME continuation token ids:
@@ -17,7 +16,8 @@ from mc.context import turn1_prompt  # noqa: E402
 from mc.grade import boxed_spans  # noqa: E402
 
 E = (_ROOT + "/scratch/eval")
-BASE = (_ROOT + "/scratch/models/Qwen3-4B-Instruct-2507")      # rl_base has no meta.json: it is the frozen base itself
+BASE = (_ROOT + "/scratch/models/Qwen3-4B-Instruct-2507")
+BASE_RUN = os.environ.get("RLBT_BASE_RUN", "fbb_I4base_init_step0")   # the untrained model's answers with the public prompt; old plain-prompt runs: rl_base
 DEV = os.environ.get("A132_DEV", "cuda")
 BENCH = ("aime24", "aime25", "hmmt25")
 PRE_N = 1024   # 11-06: pre_* = the last 1,024 tokens before the first \\boxed (positions -1024..-1)
@@ -46,8 +46,23 @@ def classes(first, wtext, offs):
 
 
 def model_path(run):
+    """Model folder of an evaluated run. A run without its record stops here: falling back to the base model would show "no change"."""
     p = f"{E}/{run}_aime24/meta.json"
-    return json.load(open(p))["model_path"] if os.path.exists(p) else BASE
+    if run in ("rl_base", BASE_RUN):
+        return BASE
+    if not os.path.exists(p):
+        sys.exit(f"[analysis] {p} is missing: evaluate {run} again with its answers kept")
+    return json.load(open(p))["model_path"]
+
+
+def variant(run):
+    """Prompt of an evaluated run, from its folder tag (bb = public base_boxed prompt)."""
+    return "base_boxed" if re.match(r"f\d*bb", run) else "plain"
+
+
+def same_prompt(run):
+    if variant(run) != variant(BASE_RUN):
+        sys.exit(f"[analysis] {run} and {BASE_RUN} were evaluated with different prompts; set RLBT_BASE_RUN")
 
 
 def answers(run):
@@ -73,7 +88,7 @@ def rows_of(run, tok, per, win=2048, min_win=50):
         if len(cont) < min_win:
             continue
         cnt[a["pid"]] = cnt.get(a["pid"], 0) + 1
-        head = turn1_prompt(tok, a["problem"], "plain")
+        head = turn1_prompt(tok, a["problem"], variant(run))
         pn = tok(a["text"][:sp[0][1]], add_special_tokens=False)["input_ids"][-8192:]      # first attempt (text before the first \\boxed), its LAST 8,192 tokens (11-06; was the first 4,096)
         out.append(dict(pid=a["pid"], cont=cont, pre=tok(head, add_special_tokens=False)["input_ids"] + pn, npre=len(pn), full=tok(head + a["text"][:a0], add_special_tokens=False)["input_ids"],
                         blind=tok(head, add_special_tokens=False)["input_ids"], cls=classes(a["text"][:sp[0][1]], a["text"][a0:end], enc["offset_mapping"][:win])))

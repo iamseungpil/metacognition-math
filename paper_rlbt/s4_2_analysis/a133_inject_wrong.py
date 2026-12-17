@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a133_inject_wrong.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a133 (10-29, vLLM): does a run model follow its (shared) first answer? Natural prefixes, nothing edited.
 Rows = the BASE model's test answers (eval/rl_base_<aime24|aime25|hmmt25>/texts.jsonl) with a first \\boxed answer X: wrong-first rows
 (target, <= PER per problem) and right-first rows (break control, <= PER per problem). Prefix = base text up to the end of the line holding
@@ -12,14 +11,14 @@ import argparse, json, os, sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from a132_pmi_map import E, answers, model_path  # noqa: E402  (same row source + run -> model path)
+from a132_pmi_map import BASE_RUN, E, answers, model_path, same_prompt, variant  # noqa: E402  (same row source + run -> model path)
 from mc.context import turn1_prompt  # noqa: E402
-from mc.grade import answers_equivalent_loose, boxed_spans, grade_answer  # noqa: E402
+from mc.grade import answer_part, answers_equivalent_loose, boxed_spans, grade_answer  # noqa: E402
 
 
 def rows_of(per):
     cnt, out = defaultdict(int), []
-    for a in answers("rl_base"):
+    for a in answers(BASE_RUN):
         sp = boxed_spans(a["text"])
         if not sp:
             continue
@@ -36,7 +35,7 @@ def main():
     ap.add_argument("--max", type=int, default=8192); ap.add_argument("--util", type=float, default=0.45); ap.add_argument("--dry", type=int, default=0)
     ap.add_argument("--note", choices=["", "oracle"], default="")
     ap.add_argument("--mml", type=int, default=40960)   # 11-03: max_model_len; long-thinking runs need --max 32768 --mml 49152
-    a = ap.parse_args()
+    a = ap.parse_args(); same_prompt(a.run)
     rows = rows_of(a.per); nR = sum(x["right"] for x in rows)
     if a.note:
         for x in rows:
@@ -48,14 +47,14 @@ def main():
     from vllm import LLM, SamplingParams
     llm = LLM(model_path(a.run), gpu_memory_utilization=a.util, max_model_len=a.mml, seed=0, enable_prefix_caching=True)
     tok = llm.get_tokenizer()
-    res = llm.generate([turn1_prompt(tok, x["problem"], "plain") + x["prefix"] for x in rows],
+    res = llm.generate([turn1_prompt(tok, x["problem"], variant(a.run)) + x["prefix"] for x in rows],
                        SamplingParams(n=a.k, temperature=0.7, top_p=0.8, top_k=20, max_tokens=a.max, seed=0))
     od = f"{E}/a133_inject" + ("" if a.max == 8192 else f"_m{a.max}") + ("_note" if a.note else "")   # 11-03: keep the 8k results; long runs go to their own folder
     os.makedirs(od, exist_ok=True); st = defaultdict(lambda: defaultdict(list))
     with open(f"{od}/{a.run}.jsonl", "w") as f:
         for x, r in zip(rows, res):
             for o in r.outputs:
-                sp = boxed_spans(x["prefix"] + o.text); fin = sp[-1][0]          # the prefix holds a box, so sp is never empty
+                sp = boxed_spans(answer_part(x["prefix"] + o.text)); fin = sp[-1][0] if sp else ""   # thinking runs: only the answer after </think> counts
                 ok = bool(grade_answer(fin, x["gold"])); same = bool(answers_equivalent_loose(fin, x["X"]))
                 d = dict(follow=same, fix=ok, brk=not ok, revise=not same, trunc=o.finish_reason == "length")
                 for k, v in d.items():

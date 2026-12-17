@@ -1,7 +1,7 @@
 #!/bin/bash
 # Evaluate one model on test sets: generate on the GPU, grade on the CPU at the same time, wait for all grading, then exit.
 # usage: PROMPT_VARIANT=plain|base_boxed [EVAL_K=4] [MC_THINK=1] eval.sh NAME MODEL_OR_ACTOR_DIR set...
-#   sets: aime24 aime25 aime26 hmmt25 hmmt26 math500 amc23 hdev (hdev always uses 4 samples). NAME must end in _step<N>.
+#   sets: aime24 aime25 aime26 hmmt25 hmmt26 math500 amc23 hdev (always 4 samples; 12-17: hdev_clean = without the problems that are in the training data, scripts/data/clean_dev.py). NAME must end in _step<N>.
 #   MODEL_OR_ACTOR_DIR: a Hugging Face model directory, or a raw FSDP actor directory (merged once, under a lock).
 # Output: <eval>/f[K][bb][t]_NAME_<set>/{texts.jsonl,summary.json}; K is left out for 16 samples, bb = base_boxed prompt, t = thinking.
 # Sampling: T .7, top-p .8, top-k 20, cap 38,912, seed 11 (thinking: T .6, top-p .95), the public RLRT evaluation setting.
@@ -30,7 +30,7 @@ for s in "$@"; do
     hmmt26) B=hf:MathArena/hmmt_feb_2026:train; K=$EK ;;
     math500) B=hf:HuggingFaceH4/MATH-500:test; K=$EK ;;
     amc23)  B=hf:math-ai/amc23:test; K=$EK ;;
-    hdev)   B=parquet:$D/data/hdev_all.parquet; K=4 ;;
+    hdev)   B=parquet:$D/data/hdev_clean.parquet; K=4 ;;
     *) echo "[eval] unknown set $s" >&2; rc=2; continue ;;
   esac
   O=$R/${OP}_${NAME}_$s

@@ -1,4 +1,3 @@
-# [paper_rlbt] copy of /hdd_data/seungpil/scratch/analysis/u_checks_0925/a178_attn.py (2026-11-09); only path lines differ (tests/check_copies.py).
 """a178 (11-07, experiment E): after the first answer, how much attention goes back to the first attempt - before vs after RLBT, on the SAME text?
 Texts = base-model test solutions (eval/rl_base_{aime24,aime25,hmmt25}/texts.jsonl). Selection uses only these texts (model-independent):
   eligible = has a first \\boxed, >= MINC tokens after it, context (prompt + first attempt + 512 query tokens) <= CAP; first answer graded vs gold (mc.grade).
@@ -30,12 +29,12 @@ CAP = {}                          # capture state: qpos (LongTensor), spans [(na
 def select(tok, cap, n, minc, seed=0):
     """Model-independent selection from the base texts. Returns rows (dicts) for WRONG then RIGHT and counts of what was excluded."""
     pool, cnt = {"wrong": {}, "right": {}}, dict(no_box=0, short_cont=0, over_cap=0, eligible=0)
-    for a in A.answers("rl_base"):
+    for a in A.answers(A.BASE_RUN):
         sp = boxed_spans(a["text"])
         if not sp:
             cnt["no_box"] += 1; continue
         a0 = sp[0][2]
-        head = A.turn1_prompt(tok, a["problem"], "plain")
+        head = A.turn1_prompt(tok, a["problem"], A.variant(A.BASE_RUN))
         hid = tok(head, add_special_tokens=False)["input_ids"]
         full = tok(head + a["text"][:a0], add_special_tokens=False)["input_ids"]
         assert full[:len(hid)] == hid, "prompt ids are not a prefix of the full ids"
