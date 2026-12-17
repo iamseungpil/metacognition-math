@@ -80,7 +80,8 @@ def merged_model(path: str) -> str:
            / f"merged_{p.parent.parent.name}_step{p.parent.name.split('_')[-1]}")
     if not (out / "config.json").is_file():
         out.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, "-m", "verl.model_merger", "merge", "--backend", "fsdp",
+        pub = os.environ.get("RLBT_ENV_PUB") if "/pub/" in str(p.resolve()) and len(list(p.glob("model_world_size_*.pt"))) > 1 else None   # the public code saves several-GPU parts with an older torch
+        subprocess.run([f"{pub}/bin/python" if pub else sys.executable, "-m", "verl.model_merger", "merge", "--backend", "fsdp",
                         "--local_dir", str(p), "--target_dir", str(out)],
                        check=True, stdout=sys.stderr)
     if not (out / "config.json").is_file() or not list(out.glob("*safetensors*")):
