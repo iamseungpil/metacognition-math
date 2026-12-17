@@ -12,7 +12,7 @@
 #        | eval:LIST           take evaluations from LIST (lines: NAME MODEL_DIR SAMPLES SET) until none is left; several tasks and jobs can share a LIST
 # A run that needs more than 24 hours is continued by submitting the same command again (never automatically).
 set -uo pipefail
-export REPO=${REPO:-/appsdata/x3900a01/seungpil/rlbt/run}; cd "$REPO" || exit 2
+export REPO=${REPO:-$(cd "$(dirname "$(scontrol show job -o "$SLURM_JOB_ID" | grep -oP 'Command=\K\S+')")/../.." && pwd)}   # the code copy this job was submitted from; cd "$REPO" || exit 2
 . scripts/exp/paths.sh
 export RLBT_RAY_TMP=/tmp/sp_ray_$SLURM_JOB_ID HF_HUB_OFFLINE=1 OMP_NUM_THREADS=8
 IFS=, read -ra GPUS <<<"${CUDA_VISIBLE_DEVICES:-0}"

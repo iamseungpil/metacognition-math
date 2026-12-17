@@ -9,5 +9,5 @@
 # Evaluations on several nodes, one worker per GPU. Every worker takes the next free line of the lists until none is left.
 # usage: sbatch -J NAME --nodes=N eval_nodes.sh LIST [LIST ...]
 set -uo pipefail
-export REPO=${REPO:-/appsdata/x3900a01/seungpil/rlbt/run}
+export REPO=${REPO:-$(cd "$(dirname "$(scontrol show job -o "$SLURM_JOB_ID" | grep -oP 'Command=\K\S+')")/../.." && pwd)}   # the code copy this job was submitted from
 srun --cpus-per-task=72 bash "$REPO/scripts/slurm/eval_worker.sh" "$@"

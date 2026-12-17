@@ -9,7 +9,7 @@
 # Several training runs in one job: every argument is the task of one node (scripts/slurm/node.sh). One run that fails does not stop the others.
 # usage: sbatch -J NAME --nodes=N train_nodes.sh TASK_OF_NODE_1 ... TASK_OF_NODE_N
 set -uo pipefail
-export REPO=${REPO:-/appsdata/x3900a01/seungpil/rlbt/run}
+export REPO=${REPO:-$(cd "$(dirname "$(scontrol show job -o "$SLURM_JOB_ID" | grep -oP 'Command=\K\S+')")/../.." && pwd)}   # the code copy this job was submitted from
 [ $# = "${SLURM_JOB_NUM_NODES:-0}" ] || { echo "[nodes] $# tasks for ${SLURM_JOB_NUM_NODES:-0} nodes" >&2; exit 2; }
 PIDS=(); i=0; rc=0
 for t in "$@"; do

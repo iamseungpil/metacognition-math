@@ -8,7 +8,7 @@ share of rows with 2+ different boxed answers, share of rows whose token count e
 
 usage: an_token_budget.py PREFIX LABEL=NAME [LABEL=NAME ..] [--out DIR] [--tok tokenizer.json]
   PREFIX = eval dir prefix (f4bb_ = 4 samples, fbb_ = 16 samples); NAME = eval name with the step, e.g. W_rlbt_s3_step20
-  /hdd_data/seungpil/envs/simplerl/bin/python scripts/exp/an_token_budget.py f4bb_ RLBT=W_rlbt_s3_step20 RLRT=pub_W200_rlrt_s3_step20
+  $RLBT_ENV_CPU/bin/python scripts/exp/an_token_budget.py f4bb_ RLBT=W_rlbt_s3_step20 RLRT=pub_W200_rlrt_s3_step20
 Run with CUDA_VISIBLE_DEVICES="" TOKENIZERS_PARALLELISM=false. Writes DIR/cut_<PREFIX><NAME>.json (per row) and DIR/cut_table.tsv (appended).
 """
 import argparse, bisect, json, os, statistics as st, sys, time
@@ -17,10 +17,10 @@ from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from mc.grade import answer_part, boxed_spans, grade_math  # noqa: E402
 
-EV = __import__("os").environ.get("RLBT_EVAL") or "/hdd_data/seungpil/scratch/eval"
+EV = __import__("os").environ["RLBT_EVAL"]
 SETS = ["aime24", "aime25", "aime26", "hmmt25", "hmmt26"]
 BUDGETS = [4096, 8192, 12288, 16384, 20480, 26624, 38912]
-TOKF = (__import__("os").environ.get("RLBT_MODELS") or "/hdd_data/seungpil/scratch/models") + "/Qwen3-4B-Instruct-2507/tokenizer.json"
+TOKF = (__import__("os").environ["RLBT_MODELS"]) + "/Qwen3-4B-Instruct-2507/tokenizer.json"
 TOK = None
 
 
@@ -51,7 +51,7 @@ def one(arg):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prefix"); ap.add_argument("arms", nargs="+")
-    ap.add_argument("--out", default="/hdd_data/seungpil/scratch/analysis/token_budget_1213"); ap.add_argument("--tok", default=TOKF)
+    ap.add_argument("--out", default=__import__("os").environ["RLBT_ANALYSIS"] + "/token_budget_1213"); ap.add_argument("--tok", default=TOKF)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     print(f"accuracy if the answer is cut at B tokens (5-set mean), eval prefix {a.prefix}")

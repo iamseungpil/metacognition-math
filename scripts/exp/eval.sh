@@ -7,10 +7,10 @@
 # Sampling: T .7, top-p .8, top-k 20, cap 38,912, seed 11 (thinking: T .6, top-p .95), the public RLRT evaluation setting.
 set -uo pipefail
 NAME=${1:?NAME}; M=${2:?MODEL_DIR}; shift 2
-cd "${RLBT_REPO:-/home/ubuntu/seungpil/metacognition-math}"   # configs/paths.yaml: `source scripts/exp/paths.sh` sets RLBT_*; unset = the original server
+cd "${RLBT_REPO:?source scripts/exp/paths.sh}"   # configs/paths.yaml: `source scripts/exp/paths.sh` sets RLBT_*; unset = the original server
 case ${PROMPT_VARIANT:-} in plain) VT= ;; base_boxed) VT=bb ;; *) echo "[eval] PROMPT_VARIANT must be plain|base_boxed" >&2; exit 2 ;; esac
-export PROMPT_VARIANT HF_HOME=${RLBT_HF_HOME:-/hdd_data/seungpil/scratch/hf_home} HF_DATASETS_OFFLINE=${HF_DATASETS_OFFLINE:-1} VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=${RLBT_TMP:-/hdd_data/seungpil/tmp}
-PY=${RLBT_ENV_VERL:-/hdd_data/seungpil/envs/verl09}/bin/python; D=${RLBT_WORK:-/hdd_data/seungpil/scratch}; R=${RLBT_EVAL:-$D/eval}; HERE=$(cd "$(dirname "$0")" && pwd)
+export PROMPT_VARIANT HF_HOME=${RLBT_HF_HOME:?source scripts/exp/paths.sh} HF_DATASETS_OFFLINE=${HF_DATASETS_OFFLINE:-1} VLLM_USE_DEEP_GEMM=0 MC_EAGER=0 TMPDIR=${RLBT_TMP:?source scripts/exp/paths.sh}
+PY=${RLBT_ENV_VERL:?source scripts/exp/paths.sh}/bin/python; D=${RLBT_WORK:?source scripts/exp/paths.sh}; R=${RLBT_EVAL:?source scripts/exp/paths.sh}; HERE=$(cd "$(dirname "$0")" && pwd)
 S="--temperature 0.7 --top_p 0.8 --top_k 20 --max_tokens 38912 --seed 11"
 # 12-16 thinking: MC_THINK=1 -> the sampling values Qwen3 gives for thinking (T .6, top-p .95), output dirs tagged t (f4bbt_...), grading after </think>.
 TT=; if [ "${MC_THINK:-0}" = 1 ]; then export MC_THINK; TT=t; S="--temperature 0.6 --top_p 0.95 --top_k 20 --max_tokens ${EVAL_MAX_TOKENS:-38912} --seed 11"; fi

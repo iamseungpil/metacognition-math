@@ -4,11 +4,11 @@ Controls (public code): 0/1 accuracy of the 32 x 8 fresh answers of each step = 
 RLBT: a row starts from a fixed first attempt, so its curve is another quantity and gets its own panel: the share of wrong first
   answers that the continuation fixes and the share of right first answers that it breaks (pfx_rollouts.jsonl + first_wrong).
 usage (two pythons, because no environment has both libraries):
-  /hdd_data/seungpil/envs/simplerl/bin/python scripts/exp/an_train_curve.py OUT [--win 10]   -> OUT.csv (per step) and a block table
-  /hdd_data/seungpil/envs/pbanana/bin/python  scripts/exp/an_train_curve.py OUT [--win 10]   -> OUT.png from OUT.csv"""
+  $RLBT_ENV_CPU/bin/python scripts/exp/an_train_curve.py OUT [--win 10]   -> OUT.csv (per step) and a block table
+  $RLBT_ENV_PLOT/bin/python  scripts/exp/an_train_curve.py OUT [--win 10]   -> OUT.png from OUT.csv"""
 import argparse, collections, csv, glob, json, re
 ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("--win", type=int, default=10); a = ap.parse_args()
-D, W = __import__("os").environ.get("RLBT_WORK") or "/hdd_data/seungpil/scratch", a.win
+D, W = __import__("os").environ["RLBT_WORK"], a.win
 CTL = {"RLRT": "rlrt", "RLSD": "rlsd_paper", "GRPO": "grpo", "SDPO": "sdpo", "OPSD": "opsd"}
 COL = {"RLBT": "#257de0", "RLRT": "#f47230", "RLSD": "#00b894", "GRPO": "#f2a600", "SDPO": "#ee7fac", "OPSD": "#008a17"}   # one fixed colour per method
 BT = ("rows", "first_wrong", "fixed", "first_right", "broken", "cut")
@@ -52,7 +52,7 @@ if pq:
 try:
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 except ImportError:
-    raise SystemExit("no matplotlib in this python: run the same command with /hdd_data/seungpil/envs/pbanana/bin/python to draw " + a.out + ".png")
+    raise SystemExit("no matplotlib in this python: run the same command with $RLBT_ENV_PLOT/bin/python to draw " + a.out + ".png")
 INK, MUTE = "#191919", "#666666"
 plt.rcParams.update({"font.size": 9, "axes.edgecolor": "#cccccc", "axes.labelcolor": MUTE, "xtick.color": MUTE, "ytick.color": MUTE, "axes.spines.top": False, "axes.spines.right": False})
 fig, (ax, bx) = plt.subplots(1, 2, figsize=(9.6, 4.6))

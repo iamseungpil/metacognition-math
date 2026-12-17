@@ -30,9 +30,12 @@
 | `README.md` | This file. |
 
 ## Entry points
+- Paths: every folder comes from `configs/paths.yaml` (+ `configs/paths.local.yaml` on this server, `RLBT_*` overrides) via `source scripts/exp/paths.sh`;
+  scripts stop with "source scripts/exp/paths.sh" when a path is missing instead of guessing one. Slurm scripts run from the code copy they were
+  submitted from. The one exception is the `#SBATCH --output` log folder in `scripts/slurm/*.sh` (Slurm reads it before any script runs): change it there or pass `sbatch -o`.
 - Training: `train.sh NAME` -> `exp.py` -> `rlbt.sh` (methods `rlbt`, `ctrl_cont`) or the run copy
   `scripts/exp/control.sh` (methods `pub_<arm>`, `stage2_grpo`;
-  external veRL under `/hdd_data/seungpil/ext`). Method `cont` uses the closed `archive/launch_closed_1217/a225_round_coef.sh`.
+  external veRL at `ext_verl` in `configs/paths.yaml`). Method `cont` uses the closed `archive/launch_closed_1217/a225_round_coef.sh`.
 - Evaluation: `scripts/exp/eval.sh NAME ACTOR_OR_MODEL_DIR set...` (`PROMPT_VARIANT` required, `EVAL_K` = samples per problem).
 - Slurm (KISTI Hangang): `sbatch -J NAME --gres=gpu:4 scripts/slurm/node.sh train:ROW eval:LIST ...` runs one task per GPU; submit the same command again to continue a run.
 - Tables: `eqstep.py`, `curve.py`, `an_token_budget.py`.

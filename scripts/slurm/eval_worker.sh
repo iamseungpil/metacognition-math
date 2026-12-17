@@ -2,7 +2,7 @@
 # One evaluation worker on one GPU. usage: eval_worker.sh LIST [LIST ...]      LIST lines: NAME MODEL_DIR SAMPLES SET  (scripts/exp/eval_todo.py)
 # A claim folder per line keeps two workers off the same evaluation. A failed evaluation is renamed, so a later job can try it again.
 set -uo pipefail
-cd "${REPO:-/appsdata/x3900a01/seungpil/rlbt/run}" || exit 2
+cd "${REPO:-$(dirname "$0")/../..}" || exit 2
 . scripts/exp/paths.sh
 [ -z "${SLURM_LOCALID:-}" ] || [ "${SLURM_NTASKS:-1}" = 1 ] || export CUDA_VISIBLE_DEVICES=$SLURM_LOCALID
 export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=8 PROMPT_VARIANT=base_boxed; rc=0

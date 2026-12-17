@@ -1,6 +1,6 @@
 """Learning curves from the one-set evaluation summaries (12-12). Reads <eval>/f[4][bb]_<NAME>_step<s>_<set>/summary.json and writes
 one CSV (arm, k, step, per-set accuracy, 5-set mean, sets found) and one PNG (5-set mean against the step, one line per arm).
-usage: /hdd_data/seungpil/envs/pbanana/bin/python curve.py OUT_PREFIX LABEL=NAME [LABEL=NAME ...] [--bb] [--k 4|16] [--base I4base_init_step0]
+usage: $RLBT_ENV_PLOT/bin/python curve.py OUT_PREFIX LABEL=NAME [LABEL=NAME ...] [--bb] [--k 4|16] [--base I4base_init_step0]
   NAME = the evaluation name without _step<s>, e.g. pub_W200_rlrt_s3 or W_rlbt_s3. NAME+20 = the run started from a step-20 model (v3: pub_W2s_grpo_s3+20). --bb = public-prompt dirs (f4bb_/fbb_).
   Step 0 = the untrained model (--base, 16 samples only). A step is drawn only when all 5 sets exist; the CSV shows partial steps too."""
 import argparse, glob, json, os, re

@@ -3,7 +3,7 @@
 #   usage: bash scripts/slurm/fill.sh JOBID LIST [LIST ...]      (run on a debug node; the workers end when the lists are done)
 # One srun step per node: a step over several nodes asks for the interconnect, which fails for a job whose nodes are all busy.
 set -uo pipefail
-JOB=$1; shift; REPO=${REPO:-/appsdata/x3900a01/seungpil/rlbt/run}
+JOB=$1; shift; REPO=${REPO:-$(cd "$(dirname "$(scontrol show job -o "$JOB" | grep -oP 'Command=\K\S+')")/../.." && pwd)}   # the code copy job JOB runs from
 W='unset SLURM_LOCALID; for g in 0 1 2 3; do [ "$(nvidia-smi -i $g --query-gpu=memory.used --format=csv,noheader,nounits)" -lt 5000 ] || continue
   echo "[fill] $(hostname) gpu $g"; CUDA_VISIBLE_DEVICES=$g taskset -c $((g * 72))-$((g * 72 + 71)) bash '"$REPO"'/scripts/slurm/eval_worker.sh "$@" & done; wait'
 for n in $(scontrol show hostnames "$(squeue -h -j "$JOB" -o %N)"); do

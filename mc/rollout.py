@@ -76,7 +76,7 @@ def merged_model(path: str) -> str:
     p = Path(path)
     if p.name != "actor" or not p.parent.name.startswith("global_step_"):
         return path
-    out = (Path(os.environ.get("WORK") or "/hdd_data/seungpil/scratch") / "models"
+    out = (Path(os.environ["WORK"]) / "models"
            / f"merged_{p.parent.parent.name}_step{p.parent.name.split('_')[-1]}")
     if not (out / "config.json").is_file():
         out.mkdir(parents=True, exist_ok=True)

@@ -55,7 +55,7 @@ for k in PFX_DISTILL_START PFX_DISTILL_NOTE PFX_DISTILL_CLEAN PFX_ADV_CAP PFX_TE
 case "${LR_SCHED}" in cosine|constant) ;; *) echo "[mc] FATAL: LR_SCHED=${LR_SCHED} 은 cosine|constant" >&2; exit 1 ;; esac
 case "${MC_THINK:-0}" in 0|1) ;; *) echo "[mc] FATAL: MC_THINK=${MC_THINK} 은 0|1(11-06 생각 모드)" >&2; exit 1 ;; esac
 
-MODEL_PATH="${MODEL_PATH:-${ROOT}/scratch/models/Qwen3-4B-Instruct-2507}"
+MODEL_PATH="${MODEL_PATH:-${WORK}/models/Qwen3-4B-Instruct-2507}"
 # ★계보 = ckpt 디렉터리. 프롬프트·체크비용·포크·LR 일정이 다른 런이 같은 디렉터리를 쓰면
 #   `resume_mode=auto` 가 **남의 체크포인트**에서 이어 버린다(0921 발견) — 다른 것은 전부 박는다.
 export PROMPT_VARIANT

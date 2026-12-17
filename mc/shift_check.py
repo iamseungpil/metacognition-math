@@ -3,7 +3,7 @@ r"""박스별 내부 신호 채점(수정 22) — 롤아웃의 각 `\boxed` 후�
 (`mc.pool.pfx_commit_records` 가 이 점수로 PFX 앞부분을 자른다). 채점기 `score_trees` 는 학습 선생님 채점(`mc.ref_worker`)과 같다.
 
     python -m mc.shift_check --boxes [--prior] --pool_texts <pool>.texts.jsonl --model_path <ckpt> \
-        --out_dir /hdd_data/seungpil/scratch/eval/box_base [--dry_run | --from_scores <scores.json>]
+        --out_dir $RLBT_EVAL/box_base [--dry_run | --from_scores <scores.json>]
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from mc.rollout import merged_model
 ANSWER_HEAD = "\n\nFinal answer: \\boxed{"
 V5_HEADS = (ANSWER_HEAD, "\n\nSo the final answer is \\boxed{", "\n\nTherefore, the answer is \\boxed{")  #: 수정 19 H=3
 _NAN = float("nan")
-W = (os.environ.get("WORK") or "/hdd_data/seungpil/scratch") + "/"   # 원격: WORK 로 바꾼다(기본 = 이 박스)
+W = (os.environ["WORK"]) + "/"   # 원격: WORK 로 바꾼다(기본 = 이 박스)
 BOX_CAP = 8          #: 수정 22 박스 채점 — 롤아웃마다 앞 8개 박스까지
 TREE_MAX = int(os.environ.get("MC_TREE_MAX") or 16384)     #: 트리 한 번의 토큰 상한(11-06 생각 모드: 접두 > 상한이면 블록마다 접두 forward 를 다시 하므로 덮어씀)
 TREE_TFLOPS = 26.0   #: 실측 유효 처리량 — v1p_dense 22.6M 토큰 트리 189분(0924, H100·sdpa 임의 가림)

@@ -9,9 +9,9 @@
 #SBATCH --output=/scratch/x3900a01/seungpil/rlbt/logs/%x-%j.out
 # One-time setup on a GPU node: download the checkpoints and build both Python environments in parallel.
 set -uo pipefail
-REPO=/appsdata/x3900a01/seungpil/rlbt/code; LOGS=/scratch/x3900a01/seungpil/rlbt/logs
+REPO=$(cd "$(dirname "$(scontrol show job -o "$SLURM_JOB_ID" | grep -oP 'Command=\K\S+')")/../.." && pwd); . "$REPO/scripts/exp/paths.sh"; LOGS=$RLBT_ROOT/logs
 echo "node $(hostname) start $(date '+%F %T')"
-python3 -u /appsdata/x3900a01/seungpil/rlbt/fetch/fetch.py core eval curve size > "$LOGS/fetch.log" 2>&1 & FETCH=$!
+python3 -u "$RLBT_KEEP/fetch/fetch.py" core eval curve size > "$LOGS/fetch.log" 2>&1 & FETCH=$!
 bash "$REPO/env/build.sh" rlbt   > "$LOGS/env_rlbt.log" 2>&1 & A=$!
 bash "$REPO/env/build.sh" public > "$LOGS/env_public.log" 2>&1 & B=$!
 rc=0
