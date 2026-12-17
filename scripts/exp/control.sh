@@ -98,7 +98,7 @@ CMD=(python -u -m verl.trainer.main_ppo --config-name "$CONFIG"
   actor_rollout_ref.actor.ppo_mini_batch_size=$MB actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1
   actor_rollout_ref.rollout.n=8 actor_rollout_ref.rollout.temperature=1.0 actor_rollout_ref.rollout.val_kwargs.n=1
   actor_rollout_ref.rollout.gpu_memory_utilization=${VLLM_UTIL:-0.4} actor_rollout_ref.rollout.enforce_eager=${ENFORCE_EAGER:-false}
-  actor_rollout_ref.actor.fsdp_config.optimizer_offload=true actor_rollout_ref.actor.fsdp_config.param_offload=true actor_rollout_ref.ref.fsdp_config.param_offload=true   # 1x80GB: memory only
+  actor_rollout_ref.actor.fsdp_config.optimizer_offload=${OFFLOAD:-true} actor_rollout_ref.actor.fsdp_config.param_offload=${OFFLOAD:-true} actor_rollout_ref.ref.fsdp_config.param_offload=${OFFLOAD:-true}   # 1x80GB: memory only; OFFLOAD=false VLLM_UTIL=0.7 = faster on 96 GB GPUs, same method
   actor_rollout_ref.actor.entropy_from_logits_with_chunking=true
   actor_rollout_ref.actor.use_kl_loss=false actor_rollout_ref.actor.entropy_coeff=0
   custom_reward_function.path=$HERE/control_reward.py custom_reward_function.name=compute_score
