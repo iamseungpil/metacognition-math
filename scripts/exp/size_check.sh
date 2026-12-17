@@ -15,6 +15,6 @@ p["pidx"] = range(len(p)); p.to_parquet(sys.argv[2], index=False)
 P
 say "first attempts"; $PY scripts/data/first_attempts.py --pv base_boxed $([ "$THINK" = on ] || echo --nothink) --model "$MODEL" --pool "$D/pool.parquet" --out_dir "$D/gen_base_boxed" --shard 0 --nshard 1 --k 1 --max_tokens "$CAP" > "$D/1_gen.log" 2>&1
 say "cut"; $PY scripts/data/rlbt_rows.py --pv base_boxed --plist "$D/pool.parquet" --gen "$D/gen_base_boxed" "${CUT[@]}" --keep_all --maxp $((CAP + 2048)) --model "$MODEL" --out "$D/rows_base_boxed.parquet" > "$D/2_rows.log" 2>&1
-say "two RLBT steps"; CMD=$($PY scripts/exp/exp.py "$ROW" 2>/dev/null | sed "s#TR_DATA=[^ ]*#TR_DATA=$D/rows_base_boxed.parquet SMOKE=1 TB_OVERRIDE=${SMOKE_TB:-8}#")
+say "two RLBT steps"; CMD=$($PY scripts/exp/exp.py "$ROW" 2>/dev/null | sed "s#TR_DATA=[^ ]*#TR_DATA=$D/rows_base_boxed.parquet SMOKE=1 TB_OVERRIDE=${SMOKE_TB:-32}#")
 bash -c "$CMD" > "$D/3_train.log" 2>&1 && say "train ok" || { say "train FAILED"; grep -aE 'Error|FATAL' "$D/3_train.log" | tail -n 5 | cut -c1-300; exit 1; }
 grep -aE 'step:[0-9]+ - |\[MC\]\[(PFX|OPSD)\] step' "$D/3_train.log" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400
