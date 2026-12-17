@@ -28,7 +28,7 @@ run_task() { case "$1" in
 PIDS=(); i=0; g=0
 NCPU=$(( $(nproc) / ${#GPUS[@]} )); mapfile -t CPUS < <(taskset -cp $$ | sed 's/.*: //' | tr ',' '\n' | awk -F- '{for (c = $1; c <= (NF > 1 ? $2 : $1); c++) print c}')
 for t in "$@"; do
-  log="$RLBT_LOGS/${SLURM_JOB_NAME}-${SLURM_JOB_ID}.$i.log"; n=$(gpus_of "$t"); own=$(IFS=,; echo "${CPUS[*]:$((g * NCPU)):$((n * NCPU))}"); dev=$(IFS=,; echo "${GPUS[*]:$g:$n}")
+  log="$RLBT_LOGS/${SLURM_JOB_NAME}-${SLURM_JOB_ID}${NODE_TAG:+.$NODE_TAG}.$i.log"; n=$(gpus_of "$t"); own=$(IFS=,; echo "${CPUS[*]:$((g * NCPU)):$((n * NCPU))}"); dev=$(IFS=,; echo "${GPUS[*]:$g:$n}")
   echo "[node] $(date '+%F %T') $(hostname) gpu $dev: $t -> $log"
   ( export CUDA_VISIBLE_DEVICES=$dev; taskset -cp "$own" "$BASHPID" >/dev/null; run_task "$t" ) > "$log" 2>&1 &
   PIDS+=($!); i=$((i + 1)); g=$((g + n)); sleep 20
