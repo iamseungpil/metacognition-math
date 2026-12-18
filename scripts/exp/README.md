@@ -26,6 +26,7 @@
 | `../slurm/train_nodes.sh` | Several training rows in one job, one node each (the account may run 5 jobs at a time). |
 | `../slurm/eval_nodes.sh` · `eval_worker.sh` | Evaluations on several nodes; a worker takes the next unclaimed line of the lists. |
 | `../slurm/fill.sh` | Start evaluation workers on the idle GPUs of a running job. |
+| `../slurm/wait_for.sh` | Background watcher: wait until a file appears, a log line matches or enough paths exist, then print which (no Slurm queries). |
 | `../slurm/freeze.sh` | Put the last commit into the frozen copy a job runs from (never while that copy runs). |
 | `README.md` | This file. |
 
