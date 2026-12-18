@@ -10,6 +10,7 @@ No sample_weight column: the run uses WKEY=uniform_none -> verl RandomSampler (n
 --cut said                 : thinking runs, after the first answer stated inside the thinking block ("answer is N" or a box; said_spans).
 --cut first                : CPU stand-in (every box commit weight 1 -> first box that is not an intermediate value). Used for the partial proof run.
 usage: scripts/data/rlbt_rows.py --pv PV [--plist dapo_asis.parquet] [--gen DIR ..] [--cut first|commit] [--box_scores B] [--partial] [--out mc_pfx_dapoasis_<pv>.parquet]
+       scripts/data/rlbt_rows.py --pv PV --subset_of ROWS.parquet --keep wrong|fixable|fixmix --out mc_pfx_dapoasis_<pv>_<keep>.parquet   (rows of a finished file, see subset())
 --partial: problems without solutions are skipped and the output name gets .partial before .parquet. Run with the verl09 python, CPU only."""
 import argparse, glob, hashlib, json, os, re, sys
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
@@ -46,6 +47,22 @@ D = P["work"] + "/"; S = D + "data/std3200/"; MAXP = 9000
 ab = lambda p, root: p if p.startswith("/") else root + p   # noqa: E731
 
 
+def subset(a, out):
+    """--subset_of FILE --keep K: rows of a finished file (no solutions needed). wrong = first attempt wrong; fixable = wrong and the base model solved
+    the problem in another sample (--refs holds a solution for it, not the answer only); fixmix = fixable + as many right-first rows (seed 0)."""
+    df = pd.read_parquet(ab(a.subset_of, D + "data/")); refs = json.load(open(ab(a.refs, D + "data/")))
+    fw = np.array([bool(e["first_wrong"]) for e in df["extra_info"]]); key = [p[-1]["content"] for p in df["prompt"]]
+    assert sum(k in refs for k in key) > .99 * len(df), "the prompt texts do not match the --refs keys"
+    sol = np.array([not refs.get(k, "The correct answer is").startswith("The correct answer is") for k in key])
+    keep = fw if a.keep == "wrong" else fw & sol
+    if a.keep == "fixmix":
+        keep = keep | np.isin(np.arange(len(df)), np.random.default_rng(0).choice(np.flatnonzero(~fw), int(keep.sum()), replace=False))
+    df[keep].reset_index(drop=True).to_parquet(out, index=False)
+    summ = dict(subset_of=a.subset_of, keep=a.keep, rows=int(keep.sum()), of=len(df), first_wrong=int((fw & keep).sum()), first_wrong_share=round(float(fw[keep].mean()), 4),
+                wrong_with_solution_in_source=int((fw & sol).sum()), wrong_in_source=int(fw.sum()), out=out)
+    open(out.removesuffix(".parquet") + ".summary.json", "w").write(json.dumps(summ, indent=1)); print(json.dumps(summ))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pv", required=True, choices=("plain", "base_boxed"))
@@ -57,12 +74,16 @@ def main():
     ap.add_argument("--maxp", type=int, default=MAXP)
     ap.add_argument("--out", default=f"mc_pfx_dapoasis_{PV}.parquet"); ap.add_argument("--model", default=D + "models/Qwen3-4B-Instruct-2507")
     ap.add_argument("--texts_only", action="store_true", help="write the work texts/pool files (input of the GPU box scoring) and stop")
+    ap.add_argument("--subset_of", default="", help="a finished rows file: write only its rows chosen by --keep to --out"); ap.add_argument("--keep", choices=("wrong", "fixable", "fixmix"), default="fixable")
+    ap.add_argument("--refs", default="opsd_refs_dapoasis_base_boxed.json")
     a = ap.parse_args()
     a.gen = a.gen if a.gen is not None else (["gen_q4", "gen_asis_plain"] if PV == "plain" else ["gen_asis_base_boxed"])
     for d in a.gen:
         assert d.rstrip("/").endswith("_" + PV) or (PV == "plain" and d.rstrip("/").split("/")[-1] == "gen_q4"), f"--gen {d} is not a {PV} solution dir"
     assert PV in a.out, f"--out must carry the variant name {PV}: {a.out}"
     out = ab(a.out, D + "data/")
+    if a.subset_of:
+        return subset(a, out)
     if a.partial:
         out = out.removesuffix(".parquet") + ".partial.parquet"
     work = out.removesuffix(".parquet") + "_work/"; os.makedirs(work, exist_ok=True)
