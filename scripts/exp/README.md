@@ -17,6 +17,7 @@
 | `an_token_budget_fig.py` | Figure of that table: 5-set accuracy against the answer-token budget, one line per method (needs the `pbanana` Python). |
 | `paths.py` / `paths.sh` | Read `configs/paths.yaml` (+ `paths.local.yaml`, `RLBT_*` env): every path and checkpoint location in one place. Other server: `docs/CHECKPOINTS.md`. |
 | `hf_fetch.py` | Downloads checkpoints and data from Hugging Face into the paths of `configs/paths.yaml` (`--list`, `--dry`, registry names). |
+| `an_why_wrong.py` | Why answers are wrong, from stored evaluation texts (no generation): cut, kept a wrong first answer, changed to another wrong one, out of reach in K tries, same wrong value again. |
 | `an_think_format.py` | CPU check of stored thinking-mode answers: how often the first box is inside the thinking block (run before thinking-mode RLBT). |
 | `hf_sync.py` | Backs up the public-setting runs to private Hugging Face repos and checks sizes and hashes. |
 | `eval_todo.py` | List the evaluations still missing (by samples, sets, steps, models) as a LIST for `eval:LIST` / `fill.sh`. |
@@ -39,7 +40,7 @@
   external veRL at `ext_verl` in `configs/paths.yaml`). Method `cont` uses the closed `archive/launch_closed_1217/a225_round_coef.sh`.
 - Evaluation: `scripts/exp/eval.sh NAME ACTOR_OR_MODEL_DIR set...` (`PROMPT_VARIANT` required, `EVAL_K` = samples per problem).
 - Slurm (KISTI Hangang): `sbatch -J NAME --gres=gpu:4 scripts/slurm/node.sh train:ROW eval:LIST ...` runs one task per GPU; submit the same command again to continue a run.
-- Tables: `eqstep.py`, `curve.py`, `an_token_budget.py`.
+- Tables: `eqstep.py`, `curve.py`, `an_token_budget.py`, `an_why_wrong.py`.
 - Backup: `hf_sync.py`.
 
 ## Run a row
