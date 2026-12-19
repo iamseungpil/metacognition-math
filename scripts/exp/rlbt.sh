@@ -42,7 +42,7 @@ train() {     # $1=TAG $2=STEPS $3=extra env $4=lineage dir
   fi
   ${PRINT_CMD:+echo "[rlbt] CMD"} env $U $BASEX $3 ${BN:+"PFX_BLIND_NOTE=$BN"} VLLM_UTIL=${VLLM_UTIL:-0.4} PFX_TRUNC=${TRUNC:-zero} PFX_BREAK_W=${BW:-2} PFX_REP=${REPC:-0.25} ROLLOUT_N=${ROLLN:-8} LR_SCHED=constant REF_OFFLOAD=1 ACTOR_OFFLOAD=1 LABEL=gold PFX_WEIGHT_KEY=${WKEY:-sample_weight} LR=${LRV:-1e-6} \
     CLIP_HIGH=${CHI:-0.28} MINI_BATCH=16 TRAIN_BATCH=$TB RESP_LEN=$RL MAX_PROMPT=$MP ${CL:+"CKPT_LOAD=$CL"} DATA_VAL=$D/data/math_val_plain.parquet VERL_ENV=${RLBT_ENV_VERL:?source scripts/exp/paths.sh} \
-    EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-$([ -n "$SMK" ] && echo 0 || echo 10)} TAG=$1 DATA_TRAIN=$TR bash mc/run.sh SPONT_PFX $SD $2
+    STAGE_KEEP="10$KS" EVAL_STEPS=0 SAVE_FREQ=${SAVE_FREQ:-$([ -n "$SMK" ] && echo 0 || echo 10)} TAG=$1 DATA_TRAIN=$TR bash mc/run.sh SPONT_PFX $SD $2
 }
 LS=${LSTEPS:-100}; KS=; for s in $KEEPS; do if [ "$s" -le "$LS" ]; then KS="$KS $s"; fi; done
 FR=${FROM:-}; FN=${FR##*_step}; CL=
@@ -60,9 +60,9 @@ cleaner() {   # $1=CK : keep only the latest global_step
 keeper() {    # $1=CK $2.. = steps to keep (model shards hard-linked, optimizer removed, .kept)
   local CK=$1; shift
   ( for s in "$@"; do [ -z "$SMK" ] || break; N=${VNAME:?VNAME}_s${SD}_step$s; [ -e $KP/$N/.kept ] && continue
-      [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -gt "$s" ] && { echo "[rlbt] step $s is already past - not kept"; continue; }   # 12-17: else a resumed run waits for it forever and keeps nothing later
-      until [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null)" = $s ] && [ -d $CK/global_step_$s/actor/huggingface ]; do sleep 30; done
-      sleep 60; mkdir -p $KP/$N && cp -al $CK/global_step_$s/actor $KP/$N/ && rm -f $KP/$N/actor/optim_* $KP/$N/actor/extra_state_* && touch $KP/$N/.kept && echo "[rlbt] $(date +%H:%M) kept $N" ; done ) &
+      [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -gt "$s" ] && [ ! -d $CK/global_step_$s ] && { echo "[rlbt] step $s is already past - not kept"; continue; }   # 12-17: else a resumed run waits for it forever and keeps nothing later
+      until [ "$(cat $CK/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -ge $s ] && [ -d $CK/global_step_$s/actor/huggingface ]; do sleep 30; done   # -ge: two waiting steps can arrive right after each other (ckpt_stage.sh)
+      mkdir -p $KP/$N && cp -al $CK/global_step_$s/actor $KP/$N/ && rm -f $KP/$N/actor/optim_* $KP/$N/actor/extra_state_* && touch $KP/$N/.kept && echo "[rlbt] $(date +%H:%M) kept $N" ; done ) &
 }
 
 # ── stage A (skipped with FROM) ──

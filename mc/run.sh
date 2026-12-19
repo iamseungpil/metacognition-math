@@ -88,6 +88,7 @@ LOG_FILE="${WORK}/logs/${LINEAGE}.log"
 
 export LABEL="${LABEL:-gold}"
 export MC_CKPT_DIR="${CKPT_DIR}"
+. "${_SCRIPT_DIR}/../scripts/exp/ckpt_stage.sh"   # the trainer saves to node memory; whole steps are copied to CKPT_DIR in the background
 
 # ★MAX_PROMPT(기본 8704, 위) 보다 긴 프롬프트는 verl 이 **조용히 버린다** — 트레이너가 발사 전에 전 행을 검사한다.
 MAX_RESP="${RESP_LEN}"
@@ -119,7 +120,7 @@ TRAIN_CMD=(python -u -m mc.trainer
   "++mode=MATH_META"
   "++algorithm.math_arm=${ARM}"
   "trainer.experiment_name=${LINEAGE}"
-  "trainer.default_local_dir=${CKPT_DIR}"
+  "trainer.default_local_dir=$(stage_dir "${CKPT_DIR}")"
   "trainer.project_name=metacot-math-local"
   "trainer.nnodes=1"
   "trainer.n_gpus_per_node=${N_GPUS:-1}"   # 원격 4×A100: N_GPUS=4 (기본 1 = 이 박스)
@@ -165,7 +166,7 @@ TRAIN_CMD=(python -u -m mc.trainer
   "trainer.resume_mode=auto"
   ${CKPT_LOAD:+"actor_rollout_ref.actor.checkpoint.load_contents=${CKPT_LOAD}"}   # launcher only: first resume from a kept model ([model] = no optimizer/extra)
   "trainer.save_freq=${SAVE_FREQ:-5}"
-  "trainer.max_actor_ckpt_to_keep=${CKPT_KEEP:-2}"   # 10-21: 촘촘한 저장(양보 대비) · 최근 2개만 남김(디스크)
+  "trainer.max_actor_ckpt_to_keep=null"   # ckpt_stage.sh empties node memory; rlbt.sh keeps the newest step and the kept ones on disk
   "trainer.test_freq=0"
   "++trainer.val_before_train=False"
   "++hydra.searchpath=[pkg://verl/trainer/config]"
@@ -213,10 +214,12 @@ elif [ "${DRY_RUN}" = "1" ]; then
   echo "[mc] --dry-run: 학습을 돌리지 않는다(마커 steps=${DONE_STEPS:-없음} < STEPS=${STEPS} → 실제 실행 시 최신 global_step 에서 이어 학습)"
 else
   # ★rc 75 = 중단 규칙(ABORTED.txt) — 큐가 재시도하지 않는다.
+  stage_start "${CKPT_DIR}" "${STAGE_KEEP:-}"; trap stage_clean EXIT
   set +e
   "${TRAIN_CMD[@]}" 2>&1 | tee -a "${LOG_FILE}"
   rc="${PIPESTATUS[0]}"
   set -e
+  stage_finish || [ "${rc}" != "0" ] || rc=1
   echo "[mc] train rc=${rc}"
   if [ "${rc}" != "0" ]; then exit "${rc}"; fi
   REACHED="$(cat "${CKPT_DIR}/latest_checkpointed_iteration.txt" 2>/dev/null || echo "${STEPS}")"

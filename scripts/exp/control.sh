@@ -86,6 +86,7 @@ prune() {
   done
 }
 
+. "$HERE/ckpt_stage.sh"   # the trainer saves to node memory; whole steps are copied to $CKPT in the background
 RL=${RESP_LEN:-12288}; MML=$((2048 + RL + 256))
 CMD=(python -u -m verl.trainer.main_ppo --config-name "$CONFIG"
   max_model_len=$MML actor_rollout_ref.rollout.max_model_len=$MML actor_rollout_ref.rollout.max_num_batched_tokens=$MML
@@ -103,16 +104,18 @@ CMD=(python -u -m verl.trainer.main_ppo --config-name "$CONFIG"
   actor_rollout_ref.actor.use_kl_loss=false actor_rollout_ref.actor.entropy_coeff=0
   custom_reward_function.path=$HERE/control_reward.py custom_reward_function.name=compute_score
   trainer.n_gpus_per_node=${N_GPUS:-1} trainer.nnodes=1 trainer.project_name=none trainer.experiment_name=$LINEAGE trainer.group_name=pub
-  "trainer.logger=['console']" trainer.default_local_dir=$CKPT trainer.resume_mode=auto trainer.max_actor_ckpt_to_keep=null
+  "trainer.logger=['console']" trainer.default_local_dir=$(stage_dir "$CKPT") trainer.resume_mode=auto trainer.max_actor_ckpt_to_keep=null
   trainer.save_freq=$SAVE_FREQ trainer.test_freq=0 trainer.val_before_train=False trainer.total_training_steps=$STEPS
   +ray_kwargs.ray_init._temp_dir=$RAY_TMPDIR
   ${SDCFG[@]+"${SDCFG[@]}"} ${EXTRA[@]+"${EXTRA[@]}"})
 if [ "${PRINT_CMD:-0}" = 1 ]; then [ "$ARM" != opsd ] || echo "OPSD_REF_JSON=$OPSD_REF_JSON"; printf '%s\n' "ARM=$ARM CKPT=$CKPT"; printf '%q ' "${CMD[@]}"; echo; exit 0; fi   # [A130] dry run
 cd "$SD"
 (while sleep 60; do prune; done) & PRUNER=$!
-trap 'kill $PRUNER 2>/dev/null || true; rm -rf "$TMPDIR"' EXIT
+stage_start "$CKPT" "$KEEP"
+trap 'kill $PRUNER 2>/dev/null || true; stage_clean; rm -rf "$TMPDIR"' EXIT
 echo "[a130] ARM=$ARM SEED=$SEED STEPS=$STEPS config=$CONFIG log=$LOG"
 rc=0; "${CMD[@]}" 2>&1 | tee -a "$LOG" || rc=$?
+stage_finish || rc=1
 kill $PRUNER 2>/dev/null || true; prune
 echo "[a130] done rc=$rc lineage dir: $CKPT"; du -sh "$CKPT" 2>/dev/null || true
 exit $rc

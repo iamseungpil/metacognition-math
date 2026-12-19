@@ -19,7 +19,8 @@
 | `hf_fetch.py` | Downloads checkpoints and data from Hugging Face into the paths of `configs/paths.yaml` (`--list`, `--dry`, registry names). |
 | `an_why_wrong.py` | Why answers are wrong, from stored evaluation texts (no generation): cut, kept a wrong first answer, changed to another wrong one, out of reach in K tries, same wrong value again. |
 | `an_think_format.py` | CPU check of stored thinking-mode answers: how often the first box is inside the thinking block (run before thinking-mode RLBT). |
-| `hf_sync.py` | Backs up the public-setting runs to private Hugging Face repos and checks sizes and hashes. |
+| `ckpt_stage.sh` | Saving for both trainers: a step is written to node memory, copied to `/scratch` in the background, and counts as saved only when it is whole. |
+| `hf_sync.py` | Backs up the public-setting runs to Hugging Face and checks sizes and hashes; `--ckpt` sends saved steps and can then delete the local ones. |
 | `eval_todo.py` | List the evaluations still missing (by samples, sets, steps, models) as a LIST for `eval:LIST` / `fill.sh`. |
 | `status.py` | Reward, cut share, length, entropy and time of the last step of every run. |
 | `cut_check.py` · `size_check.sh` | Before a new model size: where to end the first attempt (thinking on and off), then the first attempts, the cut and two RLBT steps. |
