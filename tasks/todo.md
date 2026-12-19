@@ -3,20 +3,20 @@
 State, results and decisions: top of `docs/INTENT.md`. Results: `docs/LEARNING.md`. Ledger: `docs/RESULTS_cd9.md`. One row per run: `scripts/exp/experiments.tsv`.
 Order (user, 12-19): data decision -> 4B main table -> model sizes -> analyses -> other tasks. Runs that use first attempts wait for the data decision; the others fill free GPUs.
 
-## 0. 돌고 있는 것 (12-19 20:40)
+## 0. 돌고 있는 것 (12-19 23:30)
 | 작업 | 내용 | 단계 |
 | --- | --- | --- |
-| sp_q17_rlrt | `rl_Q17_rlrt_s3_L200` (128스텝 저장, 22:58 에 시간 만료) | 3 |
-| sp_evalwd23 | 데이터 팔 2 · 3 스텝 20, 16개 (`wd23_k16.tsv`) | 1 |
+| sp_savetest | 새 저장 방식 시험(4B GRPO 2스텝 + 저장, 1시간 이내) | 운영 |
 | sp_eval_main | v3 전체 80 · OPSD 200, 16개 (`v3_80_k16.tsv`, `w200_k16_all.tsv`) | 2 |
+| sp_hfup1 | 고른 v3 스텝의 MATH-500; HF 올리기 시험은 성공(18 GB, 1시간) | 2 |
 
-멈춘 것: 1.7B GRPO 는 120스텝에서 중단(저장이 일부 노드에서 멈춤, 수정 두 번 실패; INTENT «한강에서 겪은 것»). 사용자 결정 전에는 재제출하지 않음.
+시험이 통과하면(사용자 12-19 «다 돌도록»): 1.7B RLRT 를 136스텝부터, 1.7B GRPO 를 120스텝부터 200까지 이어 돌린다(`run_fast`, 새 저장 방식).
 
 ## 1. 데이터 결정 (가장 먼저)
 - [x] `rl_Wd_fix_s3_L20` 완료(12-19 03:30). 스텝 20 = .549, v1 대비 +2.8 [−0.5, +5.9]. 16개 평가 진행 중.
 - [x] `rl_Wd_wrong_s3_L20`, `rl_Wd_fixmix_s3_L20` 제출(12-19 03:32; `SAVE_FREQ=10` + Ray 시간 초과 900초 — 저장 중 연결 끊김으로 세 번 죽은 뒤 모든 학습 작업에 적용).
 - [x] 세 팔의 스텝 10 · 20 을 5세트 4개로 평가, 이 서버의 v1 재실행과 짝 비교(INTENT 표).
-- [ ] 결정(사용자): fix 는 +2.4 [+0.8, +4.0](16개)로 통과선 +2.6 바로 아래. 제안 = 시드 하나를 더해 fix 와 v1 을 함께 20스텝씩 돌린 뒤 확정.
+- [ ] 결정(사용자): wrong(틀린 첫 풀이 전부) +3.8 [+2.2, +5.4](16개)로 통과선 +2.6 을 넘음. fix +2.4, fixmix +1.0 은 못 미침. 제안 = wrong 과 v1 을 시드 하나 더 20스텝씩 돌린 뒤 확정.
 - [ ] 세 팔의 학습 토큰 · 시간을 v1(2,880만 토큰, 1.78시간)과 함께 적는다. v3 의 GRPO 단계와 RLRT 의 합계도 집계(공개 코드 기록 형식에 맞춰).
 
 ## 2. 4B 본표 (4.1절)
@@ -73,4 +73,4 @@ GPU:
 
 ## 검토 (12-19)
 - 데이터 비교는 7-1 규칙 다섯 개를 어긴 채 시작했고 기준(이 서버의 v1)과 통과선(+2.6)을 바로잡아 다시 판정함.
-- 저장 멈춤은 원인을 못 찾음. «특정 노드» 가설로 노드를 제외했으나 다른 노드에서도 같은 일이 남.
+- 저장 멈춤: «특정 노드» 가설은 틀림(실패한 적 없는 node0048 에서도 재현). 노드와 저장소 사이 통신이 때때로 막히는 것으로 보여, 학습이 /scratch 를 기다리지 않게 바꿈(`ckpt_stage.sh`).
