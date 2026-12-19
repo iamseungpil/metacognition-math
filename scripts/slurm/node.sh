@@ -10,17 +10,19 @@
 #   TASK = train:ROW[@GPUS[:STEP]]  (STEP: stop at this step; A+B runs B after A on the same GPUs)  run row ROW of scripts/exp/experiments.tsv; it continues from its newest checkpoint
 #        | smoke:ROW[@GPUS]   two steps of 32 problems of a control row (pub_<arm>), nothing kept; check a new row before train:
 #        | eval:LIST           take evaluations from LIST (lines: NAME MODEL_DIR SAMPLES SET) until none is left; several tasks and jobs can share a LIST
+#        | "sync:ARGS"         scripts/exp/hf_sync.py ARGS next to the other tasks; uses no GPU, so it never needs a job of its own
 # A run that needs more than 24 hours is continued by submitting the same command again (never automatically).
 set -uo pipefail
 export REPO=${REPO:-$(cd "$(dirname "$(scontrol show job -o "$SLURM_JOB_ID" | grep -oP 'Command=\K\S+')")/../.." && pwd)}; cd "$REPO" || exit 2   # REPO = the code copy this job was submitted from
 . scripts/exp/paths.sh
 export RLBT_RAY_TMP=/tmp/sp_ray_$SLURM_JOB_ID HF_HUB_OFFLINE=1 OMP_NUM_THREADS=8
 IFS=, read -ra GPUS <<<"${CUDA_VISIBLE_DEVICES:-0}"
-gpus_of() { case "$1" in *@*) local n=${1#*@}; echo "${n%%[:+]*}" ;; *) echo 1 ;; esac; }
+gpus_of() { case "$1" in sync:*) echo 0 ;; *@*) local n=${1#*@}; echo "${n%%[:+]*}" ;; *) echo 1 ;; esac; }
 need=0; for t in "$@"; do need=$((need + $(gpus_of "$t"))); done
 [ $need -ge 1 ] && [ $need -le ${#GPUS[@]} ] || { echo "[node] the tasks need $need GPUs, the job has ${#GPUS[@]}" >&2; exit 2; }
 
 run_task() { case "$1" in
+  sync:*) local a; read -ra a <<<"${1#sync:}"; HF_HUB_OFFLINE=0 "$RLBT_ENV_VERL/bin/python" -u scripts/exp/hf_sync.py "${a[@]}" ;;
   *+*) run_task "${1%%+*}" && run_task "${1#*+}" ;;
   train:*@*) local row=${1#train:} n; n=${row##*@}; N_GPUS=${n%%:*} SAVE_FREQ=${SAVE_FREQ:-2} "$RLBT_ENV_VERL/bin/python" scripts/exp/exp.py "${row%@*}" --run $(case $n in *:*) echo "${n##*:}" ;; esac) ;;
   train:*) SAVE_FREQ=${SAVE_FREQ:-5} "$RLBT_ENV_VERL/bin/python" scripts/exp/exp.py "${1#train:}" --run ;;
@@ -33,7 +35,7 @@ NCPU=$(( $(nproc) / ${#GPUS[@]} )); mapfile -t CPUS < <(taskset -cp $$ | sed 's/
 for t in "$@"; do
   log="$RLBT_LOGS/${SLURM_JOB_NAME}-${SLURM_JOB_ID}${NODE_TAG:+.$NODE_TAG}.$i.log"; n=$(gpus_of "$t"); own=$(IFS=,; echo "${CPUS[*]:$((g * NCPU)):$((n * NCPU))}"); dev=$(IFS=,; echo "${GPUS[*]:$g:$n}")
   echo "[node] $(date '+%F %T') $(hostname) gpu $dev: $t -> $log"
-  ( export CUDA_VISIBLE_DEVICES=$dev; taskset -cp "$own" "$BASHPID" >/dev/null; run_task "$t" ) > "$log" 2>&1 &
+  ( export CUDA_VISIBLE_DEVICES=$dev; [ -z "$own" ] || taskset -cp "$own" "$BASHPID" >/dev/null; run_task "$t" ) > "$log" 2>&1 &
   PIDS+=($!); i=$((i + 1)); g=$((g + n)); sleep 20
 done
 rc=0; i=0

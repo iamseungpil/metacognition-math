@@ -2,9 +2,13 @@
 """Back up the public-setting (W) runs to private Hugging Face repos. Safe to run again: unchanged files are not sent twice.
   python scripts/exp/hf_sync.py [--dry]            data files, finished evaluations, training logs, code snapshot -> dataset repo DS
   python scripts/exp/hf_sync.py --models [--dry]   also the kept merged models of the judgment steps (20 60 100 200) -> model repo MS
+  python scripts/exp/hf_sync.py --ckpt=REGEX [--steps=20,40] [--prune=20,200] [--dry]
+      only saved training weights, one commit per step: checkpoints/pub/<RUN>/global_step_N and checkpoints/keep_hedge/<RUN>_stepN (RUN matches REGEX)
+      -> MS raw_fp32/<RUN>/step_NNN. Optimizer state is not sent. --prune=KEEP deletes, under pub/ only, the local folder of a step whose
+      files were all verified on HF; the steps listed in KEEP and the latest complete step always stay. --prune=none keeps only the latest.
 Needs HF_TOKEN (set -a; source /home/ubuntu/seungpil/.env; set +a). A file with a token-like string is never sent.
 After each group: every sent file must have the same size on HF, and the same sha256 when HF stores it as LFS."""
-import glob, hashlib, os, re, sys, tarfile, time
+import glob, hashlib, os, re, shutil, sys, tarfile, time
 import sys as _s, os as _o; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); from paths import P, HF  # noqa: E401,E702 — configs/paths.yaml
 from huggingface_hub import CommitOperationAdd, HfApi
 
@@ -32,10 +36,10 @@ def sha(p):
     return h.hexdigest()
 
 
-def send(repo, typ, pairs, msg):   # pairs = [(local file, path in repo)]
-    pairs = [(l, r) for l, r in pairs if os.path.isfile(l) and clean(l)]
+def send(repo, typ, pairs, msg):   # pairs = [(local file, path in repo)]; True = every given file is on HF with the right content
+    n = len(pairs); pairs = [(l, r) for l, r in pairs if os.path.isfile(l) and clean(l)]
     gb = sum(os.path.getsize(l) for l, _ in pairs) / 1e9
-    if DRY or not pairs: print(f"[dry] {repo} | {msg}: {len(pairs)} files, {gb:.2f} GB"); return
+    if DRY or not pairs: print(f"[dry] {repo} | {msg}: {len(pairs)} files, {gb:.2f} GB"); return False
     api.create_commit(repo, [CommitOperationAdd(path_in_repo=r, path_or_fileobj=l) for l, r in pairs], commit_message=msg, repo_type=typ)
     far, bad = {s.rfilename: s for s in api.repo_info(repo, repo_type=typ, files_metadata=True).siblings}, []
     for l, r in pairs:
@@ -43,10 +47,37 @@ def send(repo, typ, pairs, msg):   # pairs = [(local file, path in repo)]
         if ok and s.lfs: ok = (s.lfs["sha256"] if isinstance(s.lfs, dict) else s.lfs.sha256) == sha(l)
         if not ok: bad.append(r)
     print(f"{time.strftime('%m-%d %H:%M')} {repo} | {msg}: {len(pairs)} files, {gb:.2f} GB, verified {len(pairs) - len(bad)}, MISMATCH {bad[:5]}", flush=True)
+    return not bad and len(pairs) == n
 
 
 def tree(root, sub, keep=lambda p: True):
     return [(p, f"{sub}/{os.path.relpath(p, root)}") for p in sorted(glob.glob(root + "/**", recursive=True)) if os.path.isfile(p) and keep(p)]
+
+
+def ckpt_steps(rx, steps):   # [(run, step, folder, latest complete step or None)] of the saved weights, in step order
+    out = []
+    for lat in glob.glob(f"{D}/checkpoints/pub/*/latest_checkpointed_iteration.txt"):
+        root = os.path.dirname(lat); last = int(open(lat).read())
+        out += [(os.path.basename(root), int(d.rsplit("_", 1)[1]), d, last) for d in glob.glob(root + "/global_step_*")]
+    for d in glob.glob(f"{D}/checkpoints/keep_hedge/*_step*"):
+        run, s = os.path.basename(d).rsplit("_step", 1); out.append((run, int(s), d, None))
+    return sorted(x for x in out if re.fullmatch(rx, x[0]) and not x[0].endswith("_smoke") and (not steps or x[1] in steps) and (x[3] is None or x[1] <= x[3]))
+
+
+def sync_ckpt(rx, steps, keep):   # keep = None: delete nothing
+    for run, s, d, last in ckpt_steps(rx, steps):
+        pairs = tree(d + "/actor", f"raw_fp32/{run}/step_{s:03d}/actor", lambda p: not os.path.basename(p).startswith(("optim_", "extra_state_")))
+        if sum("/model_world_size_" in l for l, _ in pairs) != int((re.search(r"world_size_(\d+)_", " ".join(l for l, _ in pairs)) or [0, -1])[1]):
+            print(f"SKIP {run} step {s}: not all weight shards are there"); continue
+        prune = keep is not None and last is not None and s != last and s not in keep
+        if send(MS, "model", pairs, f"{run} step {s}" + (" (then delete the local folder)" if prune else "")) and prune:
+            shutil.rmtree(d); print("deleted", d, flush=True)
+
+
+ARG = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
+if "ckpt" in ARG:
+    num = lambda k: {int(x) for x in ARG[k].split(",") if x.isdigit()}
+    sync_ckpt(ARG["ckpt"], num("steps") if "steps" in ARG else set(), num("prune") if "prune" in ARG else None); sys.exit()
 
 
 data = [(f"{D}/data/{a}", f"dapo_asis_1212/q4inst_base_boxed/{b}") for a, b in (
